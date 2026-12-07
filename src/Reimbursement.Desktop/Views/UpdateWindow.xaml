@@ -5,9 +5,10 @@
  FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="14" Background="{StaticResource CanvasBrush}">
  <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="28">
   <TextBlock Text="关于报销助手" FontSize="25" FontWeight="SemiBold"/>
-  <TextBlock Text="当前版本与可选在线更新" Style="{StaticResource Caption}" Margin="0,8,0,22"/>
+  <TextBlock Text="在线更新通道：正式版（不提供测试版）" Style="{StaticResource Caption}" Margin="0,8,0,22"/>
   <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="20"><StackPanel>
    <TextBlock Text="当前版本" Style="{StaticResource Caption}"/><TextBlock Text="{Binding Update.CurrentVersion}" FontSize="19" Margin="0,6,0,16"/>
+   <TextBlock Text="{Binding Update.CurrentChannelText}" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,12"/>
    <TextBlock Text="{Binding Update.StatusText}" TextWrapping="Wrap" FontWeight="SemiBold"/>
    <ui:Button Content="检查更新" Command="{Binding Update.CheckCommand}" Appearance="Primary" HorizontalAlignment="Left" Margin="0,16,0,0" AutomationProperties.AutomationId="ManualUpdateCheck"/>
   </StackPanel></Border>

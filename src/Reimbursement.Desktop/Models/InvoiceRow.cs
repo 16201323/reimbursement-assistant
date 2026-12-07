@@ -35,7 +35,8 @@ public sealed class InvoiceRow : ObservableObject
     public bool IsEligible => Status == "可纳入" && !IsHistorical;
     public bool IsDuplicate => Status == "重复发票";
     public bool IsBlocked => !IsHistorical && !IsEligible;
-    public string InformationColor => IsBlocked ? StatusColor : "#172B40";
+    public string InformationColor => "#172B40";
+    public string InformationHeaderColor => IsBlocked ? StatusColor : "#172B40";
     public string KeyInformation => $"识别状态：{Kind}\n价税合计：{(Data is null && !InvoiceNumber.StartsWith("DEMO") ? "未识别" : AmountText)}\n发票号码：{InvoiceNumber}\n发票代码：{(string.IsNullOrEmpty(Data?.Code) ? "无 / 未识别" : Data.Code)}\n购买方：{Buyer}\n购买方税号：{(string.IsNullOrEmpty(Data?.TaxNumber) ? "未识别" : Data.TaxNumber)}\n归属日期：{DateText}（{DateSource}）\n开票日期：{Data?.IssueDate ?? "未识别"}\n费用类别：{Category}\nPDF 页数：{Pages}\n原始来源：{Source}";
     public string Kind => IsHistorical ? "历史保留" : Status;
     public string DateText => Date == DateTime.MinValue ? "未识别" : Date.ToString("yyyy-MM-dd");
@@ -44,4 +45,3 @@ public sealed class InvoiceRow : ObservableObject
     private bool _included;
     public bool IsIncluded { get => IsHistorical || _included; set { if (IsEligible) Set(ref _included, value); } }
 }
-

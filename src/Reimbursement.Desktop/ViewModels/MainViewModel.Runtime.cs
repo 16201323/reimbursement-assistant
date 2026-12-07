@@ -211,6 +211,10 @@ public sealed partial class MainViewModel
         if(!CanInstallUpdate||Update.DownloadedPackage==null)throw new InvalidOperationException("更新条件尚未满足");
         // 开发目录包含多文件时不可用单 EXE 替换；只允许对单文件发布版执行便携更新。
         if(!Services.WorkerClient.IsSingleFile)throw new InvalidOperationException("当前为开发目录，请使用单文件发布版执行更新");
+        var targetPath=Environment.ProcessPath??throw new IOException("无法定位当前程序");
+        if((File.GetAttributes(targetPath)&FileAttributes.ReadOnly)!=0)throw new IOException("当前程序为只读文件，不能在线替换");
+        var permissionCheck=Path.Combine(Path.GetDirectoryName(targetPath)!,".update-check-"+Guid.NewGuid());
+        try{using(File.Create(permissionCheck)){};}finally{if(File.Exists(permissionCheck))File.Delete(permissionCheck);}
         var request=new WorkerRequest("apply-update",_taskDirectory,File:Update.DownloadedPackage,Target:Environment.ProcessPath,ParentProcessId:Environment.ProcessId,ExpectedHash:Update.PackageHash);
         var installDirectory=Path.Combine(SettingsStore.Root,"Updates","Install-"+Guid.NewGuid());Directory.CreateDirectory(installDirectory);
         var file=Path.Combine(installDirectory,"install-update.json");await File.WriteAllTextAsync(file,System.Text.Json.JsonSerializer.Serialize(request with { WorkDirectory=installDirectory }));
@@ -220,7 +224,3 @@ public sealed partial class MainViewModel
         Application.Current.Shutdown();
     }
 }
-
-
-
-

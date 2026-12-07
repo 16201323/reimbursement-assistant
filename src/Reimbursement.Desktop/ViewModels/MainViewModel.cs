@@ -49,18 +49,19 @@ public sealed partial class MainViewModel : ObservableObject
     public decimal HistoryAmount => Invoices.Where(i => i.IsHistorical).Sum(i => i.Amount);
     public decimal TotalAmount => HistoryAmount + SelectedAmount;
     public int TotalCount => HistoryCount + SelectedCount;
+    public int EligibleCount => Invoices.Count(i => i.IsEligible || i.IsHistorical);
     public int ExcludedCount => Invoices.Count(i => !i.IsIncluded);
     public int ProblemCount => Invoices.Count(i => !i.IsHistorical && !i.IsEligible);
     public string VisibleCountText => $"显示 {VisibleInvoices.Cast<object>().Count()} / {Invoices.Count} 张";
     public string TotalText => $"¥{TotalAmount:N2}";
-    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}" : $"已选 {SelectedCount} 张　·　未纳入 {ExcludedCount} 张";
+    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可纳入 {EligibleCount} 张　 未纳入 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可纳入 {EligibleCount} 张　·　未纳入 {ExcludedCount} 张";
     public string TotalLabel => IsAppend ? $"合计导出 {TotalCount} 张" : "已选价税合计";
     public bool CanExport => !IsBusy && TotalCount > 0;
     public bool CanImport => !IsBusy;
     public bool CanRemove => !IsBusy && SelectedInvoice is { IsHistorical: false };
     public bool HasUnexportedContent => !_exported && !IsEmpty;
     public bool CanInstallUpdate => Update.IsReady && !IsBusy && !IsPreviewBusy && !HasUnexportedContent;
-    public string InstallHint => !Update.IsReady ? "下载安装包并校验通过后才可安装。" : IsBusy ? "正在处理任务；更新已保留，处理结束后再安装。" : HasUnexportedContent ? "还有未导出的任务内容；请先导出或自行新建空任务，再主动安装。" : "可以安装，下一步将再次确认退出并更新。";
+    public string InstallHint => !Update.IsReady ? "下载安装包并校验通过后才可安装。" : IsBusy ? "正在处理任务；更新已保留，处理结束后再安装。" : HasUnexportedContent ? "还有未导出的任务内容；请先导出当前任务，或移除未导出的票据，再主动安装。" : "可以安装，下一步将再次确认退出并更新。";
     public string TaskStatus => !IsDemo ? RuntimeStatus : IsBusy ? _cancelling ? "正在停止处理并结算结果…" : $"正在识别 {_progress} / 24 张（演示）" : IsEmpty ? "等待导入发票" : _exported ? "导出演示完成 · 未生成实际文件" : $"处理完成 · {ProblemCount} 张需留意";
     public double Progress => IsDemo ? _progress / 24d * 100 : RuntimeProgress;
     public string ElapsedText => "已用时 " + TimeSpan.FromSeconds(_elapsed).ToString("mm':'ss");
@@ -165,5 +166,3 @@ public sealed partial class MainViewModel : ObservableObject
     }
     public void ExportDemo() { if (!CanExport) return; _exported = true; Notice = $"演示导出成功：{TotalCount} 张，合计 {TotalText}。未写入实际文件。"; Refresh(); }
 }
-
-

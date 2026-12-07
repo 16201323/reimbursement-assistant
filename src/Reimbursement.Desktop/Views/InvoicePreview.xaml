@@ -29,12 +29,12 @@
     <ui:Button Content="‹" Command="{Binding PreviousPageCommand}" Style="{StaticResource IconButton}" AutomationProperties.Name="上一页"/><TextBlock Text="{Binding PageText}" VerticalAlignment="Center" Margin="4,0"/><ui:Button Content="›" Command="{Binding NextPageCommand}" Style="{StaticResource IconButton}" AutomationProperties.Name="下一页"/>
    </WrapPanel>
    <StackPanel Grid.Row="3" Margin="16,0,16,12" VerticalAlignment="Top">
-    <ToggleButton x:Name="DetailsToggle" HorizontalContentAlignment="Stretch" Padding="10,8" Checked="Details_Toggled" Unchecked="Details_Toggled" AutomationProperties.Name="展开或收起发票识别的关键信息">
-     <DockPanel><TextBlock DockPanel.Dock="Right" Margin="16,0,0,0" FontWeight="SemiBold"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="⌄"/><Style.Triggers><DataTrigger Binding="{Binding IsChecked, ElementName=DetailsToggle}" Value="True"><Setter Property="Text" Value="⌃"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><TextBlock Text="发票识别的关键信息"/></DockPanel>
+    <ToggleButton x:Name="DetailsToggle" Foreground="{Binding SelectedInvoice.InformationHeaderColor, TargetNullValue=#172B40}" HorizontalContentAlignment="Stretch" Padding="10,8" Checked="Details_Toggled" Unchecked="Details_Toggled" AutomationProperties.Name="展开或收起发票识别的关键信息">
+     <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="White" Padding="{TemplateBinding Padding}" BorderBrush="#D2DFEA" BorderThickness="1" CornerRadius="5"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions><TextBlock Text="发票识别的关键信息" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/><Path x:Name="Chevron" Grid.Column="1" Data="M 1,3 L 6,8 L 11,3" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><Path.RenderTransform><RotateTransform Angle="0"/></Path.RenderTransform></Path></Grid></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Chevron" Property="RenderTransform"><Setter.Value><RotateTransform Angle="180"/></Setter.Value></Setter></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
     </ToggleButton>
     <Grid x:Name="DetailsReveal" Height="0" ClipToBounds="True" VerticalAlignment="Top">
     <ScrollViewer x:Name="DetailsBody" MaxHeight="220" VerticalScrollBarVisibility="Auto" VerticalAlignment="Top" Margin="0,8,0,0"><StackPanel>
-     <TextBox Text="{Binding SelectedInvoice.Explanation, Mode=OneWay}" Style="{StaticResource ReadOnlyValue}" Foreground="{Binding SelectedInvoice.InformationColor}" FontWeight="SemiBold"/>
+     <TextBox Text="{Binding SelectedInvoice.Explanation, Mode=OneWay}" Style="{StaticResource ReadOnlyValue}" Foreground="{Binding SelectedInvoice.InformationHeaderColor}" FontWeight="SemiBold" Visibility="{Binding SelectedInvoice.IsBlocked, Converter={StaticResource BoolVisibility}}"/>
      <ui:Button Content="定位首张发票" Command="{Binding LocateFirstCommand}" Visibility="{Binding SelectedInvoice.IsDuplicate, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left" Margin="0,6"/>
      <TextBox Text="{Binding SelectedInvoice.KeyInformation, Mode=OneWay}" Style="{StaticResource ReadOnlyValue}" Foreground="{Binding SelectedInvoice.InformationColor}" Margin="0,8,0,0"/>
     </StackPanel></ScrollViewer>
@@ -43,6 +43,3 @@
   </Grid>
  </Border>
 </UserControl>
-
-
-

@@ -12,19 +12,21 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <AssemblyName>Chengwei.Reimbursement.Desktop</AssemblyName>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>0.2.0</Version>
+    <Version>0.2.2</Version>
+    <ReleaseChannel Condition="'$(ReleaseChannel)' == ''">preview</ReleaseChannel>
     <DefaultItemExcludes>$(DefaultItemExcludes);运行版/**;验证结果/**;评审截图/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <AssemblyMetadata Include="SingleFileDistribution" Value="$(PublishSingleFile)"/>
-    <Resource Include="Assets/App.ico"/>
+    <AssemblyMetadata Include="SingleFileDistribution" Value="$(PublishSingleFile)" />
+    <AssemblyMetadata Include="ReleaseChannel" Value="$(ReleaseChannel)" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+    <Resource Include="Assets/App.ico" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
-    <ProjectReference Include="../Reimbursement.Core/Reimbursement.Core.csproj"/>
-    <PackageReference Include="PdfPig" Version="0.1.16"/>
-    <Compile Include="../Reimbursement.Worker/*.cs" Link="Worker/%(Filename)%(Extension)"/>
-    <None Include="../Reimbursement.Worker/Native/pdfium.dll" Link="pdfium.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
-    <EmbeddedResource Include="../../assets/templates/reimbursement-template.xlsx" LogicalName="DefaultTemplate.xlsx"/>
-    <EmbeddedResource Include="../../third-party/THIRD-PARTY-NOTICES.txt" LogicalName="ThirdPartyNotices.txt"/>
+    <ProjectReference Include="../Reimbursement.Core/Reimbursement.Core.csproj" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <Compile Include="../Reimbursement.Worker/*.cs" Link="Worker/%(Filename)%(Extension)" />
+    <None Include="../Reimbursement.Worker/Native/pdfium.dll" Link="pdfium.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../assets/templates/reimbursement-template.xlsx" LogicalName="DefaultTemplate.xlsx" />
+    <EmbeddedResource Include="../../third-party/THIRD-PARTY-NOTICES.txt" LogicalName="ThirdPartyNotices.txt" />
   </ItemGroup>
 </Project>
-

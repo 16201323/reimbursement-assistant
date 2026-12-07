@@ -84,8 +84,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private async void ImportRequested(string? kind)
     {
         if(Model.IsBusy)return;
-        var dialog=new Views.InvoiceImportWindow{Owner=this};
-        if(dialog.ShowDialog()==true)await Model.ImportAsync(dialog.SelectedPaths);
+        var paths=Services.NativeImportDialog.Select(this,kind=="folder");
+        if(paths.Length>0)await Model.ImportAsync(paths);
     }
     private void Files_DragOver(object sender,DragEventArgs e){e.Effects=!Model.IsBusy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;}
     private async void Files_Drop(object sender,DragEventArgs e){e.Handled=true;if(!Model.IsBusy&&e.Data.GetData(DataFormats.FileDrop) is string[] paths)await Model.ImportAsync(paths);}
@@ -153,7 +153,3 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
     }
 }
-
-
-
-

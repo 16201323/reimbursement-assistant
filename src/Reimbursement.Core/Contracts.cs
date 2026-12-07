@@ -34,6 +34,7 @@ public sealed class AppSettings
     public string Office { get; set; } = "auto";
     public int NoProgressTimeoutSeconds { get; set; } = 180;
     public string UpdateManifestUrl { get; set; } = "";
+    public string UpdateRepository { get; set; } = "16201323/reimbursement-assistant";
     public string UpdatePublicKeyPem { get; set; } = "";
 }
 public static class SettingsStore
@@ -46,6 +47,7 @@ public static class SettingsStore
         if(!System.IO.File.Exists(path))return defaults;
         var settings=JsonSerializer.Deserialize<AppSettings>(System.IO.File.ReadAllText(path)) ?? throw new InvalidDataException("公司配置无法读取");
         settings.Companies=defaults.Companies;
+        settings.UpdateRepository=defaults.UpdateRepository;settings.UpdatePublicKeyPem=defaults.UpdatePublicKeyPem;
         return settings;
     }
     public static void Save(AppSettings settings, string? path = null)
@@ -58,5 +60,3 @@ public static class SettingsStore
         System.IO.File.Move(temp, path, true);
     }
 }
-
-

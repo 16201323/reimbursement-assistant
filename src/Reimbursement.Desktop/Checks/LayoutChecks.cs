@@ -17,7 +17,7 @@ internal static class LayoutChecks
         if(month.ActualWidth<100)throw new InvalidOperationException("月份控件太窄");
         if(window.FindName("ListImportButton") is not Button import||!import.IsVisible)throw new InvalidOperationException("缺少列表导入入口");
         if(window.FindName("ContinueButton") is not Button)throw new InvalidOperationException("缺少突出历史入口");
-        if(import.ContextMenu!=null)throw new InvalidOperationException("导入仍需先选择文件或文件夹");
+        if(import is not Wpf.Ui.Controls.SplitButton split||split.Flyout is not ContextMenu menu||menu.Items.OfType<MenuItem>().All(i=>!Equals(i.CommandParameter,"folder")))throw new InvalidOperationException("缺少独立原生文件夹导入入口");
         var grid=(DataGrid)window.FindName("InvoiceGrid");
         if(grid.Columns.Single(c=>Equals(c.Header,"价税合计")).ActualWidth<140)throw new InvalidOperationException("大额金额列宽不足");
         if(buttons.Any(b=>Equals(b.Content,"重置")||Equals(b.Content,"查看来源压缩包")))throw new InvalidOperationException("预览冗余入口仍存在");
@@ -47,6 +47,3 @@ internal static class LayoutChecks
         using var detailFile=File.Create(Path.Combine(output,"异常与大额金额-模拟.png"));png.Save(detailFile);
     }
 }
-
-
-

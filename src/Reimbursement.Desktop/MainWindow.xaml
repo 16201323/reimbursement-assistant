@@ -49,7 +49,7 @@
     <Border x:Name="ListPanel" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8">
      <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <StackPanel Margin="16,14,16,12" Background="{StaticResource SurfaceBrush}">
-       <DockPanel><Button x:Name="ListImportButton" DockPanel.Dock="Right" Content="＋ 导入发票" Style="{StaticResource ImportButton}" Margin="10,0,0,0" Command="{Binding ImportCommand}"/><ui:Button DockPanel.Dock="Right" Content="异常详情" Click="Errors_Click" Padding="8,4" Appearance="Transparent"/><TextBlock Text="发票列表" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+       <DockPanel><ui:SplitButton x:Name="ListImportButton" DockPanel.Dock="Right" Content="导入发票" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Padding="14,8" Margin="10,0,0,0" Command="{Binding ImportCommand}" ToolTip="点击选择 PDF / ZIP / RAR；右侧箭头可导入文件夹"><ui:SplitButton.Flyout><ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"><MenuItem Header="选择发票文件…" Command="{Binding ImportCommand}"/><MenuItem Header="导入文件夹…" Command="{Binding ImportCommand}" CommandParameter="folder"/></ContextMenu></ui:SplitButton.Flyout></ui:SplitButton><ui:Button DockPanel.Dock="Right" Content="异常详情" Click="Errors_Click" Padding="8,4" Appearance="Transparent"/><TextBlock Text="发票列表" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
        <WrapPanel Margin="0,12,0,0"><TextBlock Text="费用类别" Style="{StaticResource Caption}" Margin="0,0,10,0"/><ComboBox Width="116" ItemsSource="{Binding Categories}" SelectedItem="{Binding Category}" AutomationProperties.AutomationId="CategoryFilter"/><TextBlock Text="{Binding VisibleCountText}" Style="{StaticResource Caption}" Margin="12,0,12,0"/><ui:Button Content="全选可用项（全部类别）" Command="{Binding SelectAllCommand}" Appearance="Transparent" Padding="6,5"/><ui:Button Content="取消全选（全部类别）" Command="{Binding ClearCommand}" Appearance="Transparent" Padding="6,5"/></WrapPanel>
       </StackPanel>
       <ui:DataGrid x:Name="InvoiceGrid" Grid.Row="1" ItemsSource="{Binding VisibleInvoices}" SelectedItem="{Binding SelectedInvoice}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" CanUserResizeRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EDF0F4" BorderThickness="0" Background="White" RowHeaderWidth="0" MinRowHeight="62" EnableRowVirtualization="True" EnableColumnVirtualization="True" FrozenColumnCount="1" ScrollViewer.CanContentScroll="True" AutomationProperties.Name="发票核对列表" PreviewKeyDown="InvoiceGrid_KeyDown">
@@ -75,7 +75,7 @@
          <ui:Button Icon="{ui:SymbolIcon Delete24}" Style="{StaticResource IconButton}" Foreground="#B42318" ToolTip="从列表移除此发票" AutomationProperties.Name="从列表移除此发票" Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}"/>
         </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>       </DataGrid.Columns>
       </ui:DataGrid>
-      <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}"><ui:SymbolIcon Symbol="DocumentAdd24" FontSize="40" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center"/><TextBlock Text="从第一张发票开始" FontSize="20" FontWeight="SemiBold" Margin="0,16,0,8"/><TextBlock Text="支持 PDF、文件夹和 ZIP" Style="{StaticResource Caption}" HorizontalAlignment="Center"/><ui:Button Content="导入发票" Appearance="Primary" Command="{Binding ImportCommand}" Margin="0,20,0,0" HorizontalAlignment="Center"/></StackPanel>
+      <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}"><ui:SymbolIcon Symbol="DocumentAdd24" FontSize="40" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center"/><TextBlock Text="从第一张发票开始" FontSize="20" FontWeight="SemiBold" Margin="0,16,0,8"/><TextBlock Text="支持 PDF、文件夹和 ZIP / RAR 压缩包" Style="{StaticResource Caption}" HorizontalAlignment="Center"/><ui:SplitButton x:Name="EmptyImportButton" Content="导入发票" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Command="{Binding ImportCommand}" Margin="0,20,0,0" HorizontalAlignment="Center" ToolTip="右侧箭头可导入文件夹"><ui:SplitButton.Flyout><ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"><MenuItem Header="选择发票文件…" Command="{Binding ImportCommand}"/><MenuItem Header="导入文件夹…" Command="{Binding ImportCommand}" CommandParameter="folder"/></ContextMenu></ui:SplitButton.Flyout></ui:SplitButton></StackPanel>
       <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="14,10"><TextBlock Text="勾选决定纳入报销；点击行仅切换右侧预览。" Style="{StaticResource Caption}" TextWrapping="Wrap"/></Border>
      </Grid>
     </Border>
@@ -92,7 +92,7 @@
    </Grid>
   </Border>
   <Grid Grid.Row="6" Margin="24,14"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding SummaryText}" FontSize="14" TextWrapping="Wrap"/><TextBlock Text="筛选仅改变显示，以上统计覆盖全部类别。" Style="{StaticResource Caption}" Margin="0,5,0,0"/><WrapPanel Visibility="{Binding HasExport, Converter={StaticResource BoolVisibility}}" Margin="0,6,0,0"><ui:Button Content="打开报销单" Command="{Binding OpenExportCommand}" Appearance="Transparent" Padding="6,3"/><ui:Button Content="打开结果文件夹" Command="{Binding OpenExportCommand}" CommandParameter="folder" Appearance="Transparent" Padding="6,3"/></WrapPanel></StackPanel>
+   <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding SummaryText}" ToolTip="可纳入含已选；未纳入含未勾选及异常票据。" FontSize="14" TextWrapping="Wrap"/><TextBlock Text="筛选仅改变显示，以上统计覆盖全部类别。" Style="{StaticResource Caption}" Margin="0,5,0,0"/><WrapPanel Visibility="{Binding HasExport, Converter={StaticResource BoolVisibility}}" Margin="0,6,0,0"><ui:Button Content="打开报销单" Command="{Binding OpenExportCommand}" Appearance="Transparent" Padding="6,3"/><ui:Button Content="打开结果文件夹" Command="{Binding OpenExportCommand}" CommandParameter="folder" Appearance="Transparent" Padding="6,3"/></WrapPanel></StackPanel>
    <StackPanel Grid.Column="1" Margin="20,0,24,0" VerticalAlignment="Center"><TextBlock Text="{Binding TotalLabel}" Style="{StaticResource Caption}" HorizontalAlignment="Right"/><TextBlock Text="{Binding TotalText}" Foreground="#0B6C70" FontSize="25" FontWeight="SemiBold" HorizontalAlignment="Right"/></StackPanel>
    <ui:Button x:Name="ExportButton" Grid.Column="2" Content="导出报销单" Icon="{ui:SymbolIcon ArrowDownload24}" Appearance="Primary" Command="{Binding ExportCommand}" Padding="18,12" VerticalAlignment="Center" ToolTip="导出报销单 · Ctrl+Shift+E" AutomationProperties.AutomationId="ExportButton"/>
   </Grid>
@@ -102,9 +102,3 @@
   </DockPanel></Border>
  </Grid>
 </ui:FluentWindow>
-
-
-
-
-
-

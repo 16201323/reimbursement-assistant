@@ -3,6 +3,8 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Xml.Linq;
+using SharpCompress.Common;
+using SharpCompress.Readers;
 
 internal static class WorkerOperations
 {
@@ -28,16 +30,43 @@ internal static class WorkerOperations
         using(var payload=File.OpenRead(r.File))if(!Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).Equals(r.ExpectedHash,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("安装前包摘要已变化");
         try{using var parent=System.Diagnostics.Process.GetProcessById(r.ParentProcessId);if(!parent.WaitForExit(60000))throw new TimeoutException("原程序未退出，更新已取消");}catch(ArgumentException){}
         var target=Path.GetFullPath(r.Target);var backup=target+".previous";var next=target+".updating";
+        bool replaced=false;System.Diagnostics.Process? started=null;
         try
         {
-            File.Copy(r.File,next,true);File.Move(target,backup,true);File.Move(next,target);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=true});
+            File.Copy(r.File,next,true);
+            using(var staged=File.OpenRead(next))if(!Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(staged)).Equals(r.ExpectedHash,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("替换前更新包摘要已变化");
+            File.Replace(next,target,backup,true);
+            replaced=true;
+            var marker=Path.Combine(r.WorkDirectory,"probe-"+Guid.NewGuid()+".txt");
+            var probeStart=new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false,CreateNoWindow=true};probeStart.ArgumentList.Add("--update-probe");probeStart.ArgumentList.Add(marker);
+            using(var probe=System.Diagnostics.Process.Start(probeStart)??throw new IOException("更新包无法启动"))
+            {
+                if(!probe.WaitForExit(30000)){probe.Kill(true);probe.WaitForExit();throw new TimeoutException("更新包健康检查超时");}
+                if(probe.ExitCode!=0||!File.Exists(marker))throw new InvalidDataException("更新包健康检查未通过");
+            }
+            var ready=Path.Combine(r.WorkDirectory,"ready-"+Guid.NewGuid()+".txt");
+            var restart=new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false,CreateNoWindow=true};restart.ArgumentList.Add("--update-ready");restart.ArgumentList.Add(ready);
+            started=System.Diagnostics.Process.Start(restart)??throw new IOException("更新版本无法重新启动");
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            while(!File.Exists(ready)&&!started.HasExited&&watch.Elapsed<TimeSpan.FromSeconds(30))Thread.Sleep(100);
+            if(!File.Exists(ready)||started.HasExited)throw new InvalidDataException("更新版本未能正常打开主窗口");
         }
-        catch
+        catch(Exception ex)
         {
-            if(File.Exists(backup))File.Copy(backup,target,true);
+            if(started!=null&&!started.HasExited){started.Kill(true);started.WaitForExit();}
+            if(replaced&&File.Exists(backup))
+            {
+                File.Copy(backup,target,true);
+            }
+            var updateRoot=Path.GetFullPath(Path.Combine(SettingsStore.Root,"Updates"))+Path.DirectorySeparatorChar;
+            if(Path.GetFullPath(r.WorkDirectory).StartsWith(updateRoot,StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(r.WorkDirectory).StartsWith("Install-",StringComparison.Ordinal))
+            {
+                try{File.WriteAllText(Path.Combine(updateRoot,"last-install-failure.json"),System.Text.Json.JsonSerializer.Serialize(new{Error=ex.Message,Restored=replaced,Time=DateTimeOffset.UtcNow}));}catch(IOException){}
+            }
+            if(File.Exists(target))try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=false,CreateNoWindow=true});}catch(System.ComponentModel.Win32Exception){}
             throw;
         }
+        finally{started?.Dispose();if(File.Exists(next))try{File.Delete(next);}catch(IOException){}}
         return new(Target:target);
     }
     private static WorkerResult Discover(WorkerRequest r)
@@ -61,31 +90,36 @@ internal static class WorkerOperations
                     }
                 }
                 else if (Path.GetExtension(entry.Path).Equals(".pdf",StringComparison.OrdinalIgnoreCase)) result.Add(new(entry.Path,entry.Origin,entry.Sources));
-                else if (Path.GetExtension(entry.Path).Equals(".zip",StringComparison.OrdinalIgnoreCase))
+                else if (ArchiveFormats.Supports(entry.Path))
                 {
                     using var hashStream = File.OpenRead(entry.Path);
                     var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(hashStream));
-                    if (entry.Ancestors.Contains(hash)) throw new InvalidDataException("嵌套 ZIP 循环");
+                    if (entry.Ancestors.Contains(hash)) throw new InvalidDataException("嵌套压缩包循环");
                     var ancestors = new HashSet<string>(entry.Ancestors) { hash };
-                    using var zip = ZipFile.OpenRead(entry.Path);
-                    foreach (var item in zip.Entries.Where(e => e.Name.Length > 0).OrderBy(e=>e.FullName,StringComparer.Ordinal))
+                    using var reader=ReaderFactory.OpenReader(entry.Path,new SharpCompress.Readers.ReaderOptions());
+                    if(reader.Type is not ArchiveType.Zip and not ArchiveType.Rar)throw new InvalidDataException("仅支持 ZIP 或 RAR 格式压缩包");
+                    while(reader.MoveToNextEntry())
                     {
+                        var item=reader.Entry;if(item.IsDirectory)continue;
+                        var fallback=Path.GetFileNameWithoutExtension(entry.Origin);
+                        var originalName=string.IsNullOrEmpty(item.Key)?fallback:item.Key;
                         try
                         {
-                            var name = item.FullName.Replace('\\','/');
+                            if(item.IsEncrypted)throw new InvalidDataException("加密压缩包暂不支持，请先解密后导入");
+                            var name = originalName.Replace('\\','/');
                             if (name.StartsWith('/') || name.Split('/').Contains("..") || name.Contains(':')) throw new InvalidDataException("压缩条目路径越界");
                             var dest = Path.Combine(r.WorkDirectory,Guid.NewGuid().ToString("N") + Path.GetExtension(name));
-                            using (var input=item.Open()) using (var output=File.Create(dest))
+                            using (var input=reader.OpenEntryStream()) using (var output=File.Create(dest))
                             {
                                 var buffer=new byte[131072];int read;long last=Environment.TickCount64;
                                 while ((read=input.Read(buffer))>0) { output.Write(buffer,0,read);if(Environment.TickCount64-last>1000){Program.Progress("正在解压",result.Count);last=Environment.TickCount64;} }
                             }
                             queue.Enqueue((dest,entry.Origin+" → "+name,[..entry.Sources,entry.Path],ancestors));
                         }
-                        catch(Exception ex){errors.Add(new(entry.Origin+" → "+item.FullName,ex.Message,entry.Path));}
+                        catch(Exception ex){errors.Add(new(entry.Origin+" → "+originalName,ex.Message,entry.Path));}
                     }
                 }
-                else errors.Add(new(entry.Origin,"已跳过：仅支持 PDF 和 ZIP",entry.Path));
+                else errors.Add(new(entry.Origin,"已跳过：仅支持 PDF 和 ZIP/RAR/7z/TAR/GZip/BZip2/XZ 等压缩包",entry.Path));
             }
             catch(Exception ex){errors.Add(new(entry.Origin,ex.Message,entry.Path));}
         }

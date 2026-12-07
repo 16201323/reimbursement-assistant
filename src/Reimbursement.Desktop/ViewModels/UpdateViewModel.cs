@@ -2,10 +2,12 @@ using Reimbursement.Desktop.Infrastructure;
 
 namespace Reimbursement.Desktop.ViewModels;
 
-// 更新仅为可操作的状态演示：没有 HTTP、安装器或应用退出调用。
+// 演示状态与真实GitHub更新分离，真实更新仅允许正式版。
 public sealed partial class UpdateViewModel : ObservableObject
 {
     private readonly bool _demo;
+    public string CurrentChannel => typeof(UpdateViewModel).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false).Cast<System.Reflection.AssemblyMetadataAttribute>().FirstOrDefault(a=>a.Key=="ReleaseChannel")?.Value??"preview";
+    public string CurrentChannelText => CurrentChannel=="stable"?"正式版":"测试版";
     public string CurrentVersion => _demo ? "0.1.0 · UI 原型" : typeof(UpdateViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.2.0";
     public string LatestVersion => _demo ? "0.2.0（演示）" : _release?.Version ?? "";
     public string ReleaseNotes => _demo ? "改进发票核对布局\n优化中文可读性与键盘操作\n新增可选更新入口" : _release?.Notes ?? "";
