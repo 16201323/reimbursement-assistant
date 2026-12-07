@@ -1,0 +1,195 @@
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text.Json;
+using System.Xml.Linq;
+
+[ComImport,Guid("0000000B-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IStorageRead
+{
+    void CreateStream([MarshalAs(UnmanagedType.LPWStr)]string name,uint mode,uint r1,uint r2,out IStream stream);
+    void OpenStream([MarshalAs(UnmanagedType.LPWStr)]string name,IntPtr reserved,uint mode,uint r2,out IStream stream);
+}
+internal static class WorkbookPackage
+{
+    public static readonly XNamespace M="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    public static readonly XNamespace R="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    [DllImport("ole32.dll",CharSet=CharSet.Unicode,PreserveSig=false)]
+    static extern void StgOpenStorage(string name,IntPtr priority,uint mode,IntPtr exclude,uint reserved,out IStorageRead storage);
+    public static Dictionary<string,byte[]> Read(string path)
+    {using var z=ZipFile.OpenRead(path);return z.Entries.ToDictionary(x=>x.FullName,x=>{using var s=x.Open();using var m=new MemoryStream();s.CopyTo(m);return m.ToArray();});}
+    public static XDocument Xml(byte[] bytes){using var s=new MemoryStream(bytes);return XDocument.Load(s);}
+    public static string SheetPart(Dictionary<string,byte[]> p,string name)
+    {
+        var id=Xml(p["xl/workbook.xml"]).Descendants(M+"sheet").Single(s=>(string?)s.Attribute("name")==name).Attribute(R+"id")!.Value;
+        var target=Xml(p["xl/_rels/workbook.xml.rels"]).Root!.Elements().Single(x=>(string?)x.Attribute("Id")==id).Attribute("Target")!.Value;
+        return Resolve("xl/workbook.xml",target);
+    }
+    static string Resolve(string part,string target)=>new Uri(new Uri("https://xlsx.local/"+part),target).AbsolutePath.TrimStart('/');
+    public static string RelPart(string sheet)=>Path.GetDirectoryName(sheet)!.Replace('\\','/')+"/_rels/"+Path.GetFileName(sheet)+".rels";
+    public static Dictionary<string,string> Cells(Dictionary<string,byte[]> p,string sheet)
+    {
+        var strings=p.ContainsKey("xl/sharedStrings.xml")?Xml(p["xl/sharedStrings.xml"]).Descendants(M+"si").Select(x=>string.Concat(x.Descendants(M+"t").Select(t=>t.Value))).ToArray():[];
+        return Xml(p[sheet]).Descendants(M+"c").ToDictionary(x=>x.Attribute("r")!.Value,x=>
+        {var v=x.Element(M+"v")?.Value??"";return (string?)x.Attribute("t")=="s"?strings[int.Parse(v)]: (string?)x.Attribute("t")=="inlineStr"?string.Concat(x.Descendants(M+"t").Select(t=>t.Value)):v;});
+    }
+    public static string OtherSheetFingerprint(string path)
+    {
+        var p=Read(path);var part=SheetPart(p,"未开票");var xml=Xml(p[part]);var cells=Cells(p,part);
+        // Compare original content, formulas, style indices, merges and explicit dimensions.
+        // This is a structured template comparison, not a universal Office round-trip proof.
+        var normalized=new {
+            cells=xml.Descendants(M+"c").Select(c=>new{r=(string?)c.Attribute("r"),value=cells[(string)c.Attribute("r")!],formula=c.Element(M+"f")?.Value??"",style=(string?)c.Attribute("s")??"0"}).OrderBy(c=>c.r).ToArray(),
+            merges=xml.Descendants(M+"mergeCell").Select(x=>(string?)x.Attribute("ref")).OrderBy(x=>x).ToArray(),
+            rows=xml.Descendants(M+"row").Select(x=>new{r=(string?)x.Attribute("r"),height=(string?)x.Attribute("ht")??"default",hidden=(string?)x.Attribute("hidden")??"0"}).ToArray(),
+            cols=xml.Descendants(M+"col").Select(x=>new{min=(string?)x.Attribute("min"),max=(string?)x.Attribute("max"),width=(string?)x.Attribute("width"),hidden=(string?)x.Attribute("hidden")??"0"}).ToArray()
+        };
+        var canonical=JsonSerializer.SerializeToUtf8Bytes(normalized,Program.Json);
+        var diagnostics=Path.Combine(Program.Root,"CSharp全流程验证","未开票快照");Directory.CreateDirectory(diagnostics);
+        File.WriteAllBytes(Path.Combine(diagnostics,Path.GetFileName(path)+".json"),canonical);
+        return Invoices.Hash(canonical);
+    }
+    public static List<Invoice> ExtractKnown(string workbook,List<Invoice> catalog,string output)
+    {
+        Directory.CreateDirectory(output);var p=Read(workbook);var found=new List<Invoice>();
+        int index=0;
+        var sheet=SheetPart(p,"已开票");var xml=Xml(p[sheet]);
+        var rels=Xml(p[RelPart(sheet)]).Root!.Elements().ToDictionary(x=>x.Attribute("Id")!.Value,x=>x.Attribute("Target")!.Value);
+        var ids=xml.Descendants(M+"oleObject").GroupBy(x=>(string?)x.Attribute("shapeId")??x.Attribute(R+"id")!.Value).Select(g=>g.First().Attribute(R+"id")!.Value);
+        foreach(var id in ids)
+        {
+            var entry=Resolve(sheet,rels[id]);var file=Path.Combine(output,$"storage_{index++}.bin");File.WriteAllBytes(file,p[entry]);
+            var bytes=WorkerOperations.ReadOlePdf(file);var hash=Invoices.Hash(bytes);
+            var matches=catalog.Where(x=>x.Sha256==hash).ToArray();
+            if(matches.Length!=1)throw new InvalidDataException("嵌入原件摘要与输入不匹配");
+            found.Add(matches[0]);
+        }
+        return found;
+    }
+    public static void PatchPreviews(string file,List<(Invoice Invoice,float Width,float Height)> objects,string assets)
+    {
+        if(objects.Count==0)return;
+        var p=Read(file);var sheet=SheetPart(p,"已开票");var xml=Xml(p[sheet]);
+        var rels=Xml(p[RelPart(sheet)]).Root!.Elements().ToDictionary(x=>x.Attribute("Id")!.Value,x=>x.Attribute("Target")!.Value);
+        var props=xml.Descendants(M+"oleObject").Elements(M+"objectPr").ToArray();
+        if(props.Length!=objects.Count)throw new InvalidDataException("OLE 显示缓存数量与对象数不一致");
+        for(int i=0;i<props.Length;i++)
+        {
+            var (invoice,width,height)=objects[i];var png=Path.Combine(assets,invoice.Sha256+".png");
+            var emf=Path.Combine(assets,invoice.Sha256+$"_{width:F2}_{height:F2}.emf");
+            Preview.Emf(png,emf,width,height);
+            var image=Resolve(sheet,rels[props[i].Attribute(R+"id")!.Value]);
+            if(!image.EndsWith(".emf"))throw new InvalidDataException("原生附件显示资源不是 EMF");
+            p[image]=File.ReadAllBytes(emf);props[i].SetAttributeValue("autoPict","0");props[i].SetAttributeValue("defaultSize","0");
+        }
+        using(var ms=new MemoryStream()){xml.Save(ms);p[sheet]=ms.ToArray();}
+        XNamespace x="urn:schemas-microsoft-com:office:excel";
+        foreach(var key in rels.Values.Select(value=>Resolve(sheet,value)).Where(k=>k.EndsWith(".vml")).Distinct().ToArray())
+        {
+            var vml=Xml(p[key]);foreach(var client in vml.Descendants(x+"ClientData"))
+            {var auto=client.Element(x+"AutoPict");if(auto==null){auto=new XElement(x+"AutoPict");client.Add(auto);}auto.Value="False";}
+            using var ms=new MemoryStream();vml.Save(ms);p[key]=ms.ToArray();
+        }
+        var temp=file+".patching";
+        using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in p)
+        {using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}
+        File.Move(temp,file,true);
+    }
+    public static string Column(int col){var result="";while(col>0){col--;result=(char)('A'+col%26)+result;col/=26;}return result;}
+    public static string FormulaAt(Dictionary<string,XElement> cells,string key)
+    {
+        var formula=cells[key].Element(M+"f")!;if(formula.Value.Length>0)return formula.Value;
+        var shared=formula.Attribute("si")?.Value;
+        var origin=cells.Single(x=>x.Value.Element(M+"f") is XElement f&&f.Attribute("si")?.Value==shared&&f.Value.Length>0);
+        (int Col,int Row) Address(string value)
+        {var m=System.Text.RegularExpressions.Regex.Match(value,@"([A-Z]+)(\d+)");int col=0;foreach(var c in m.Groups[1].Value)col=col*26+c-'A'+1;return(col,int.Parse(m.Groups[2].Value));}
+        var a=Address(origin.Key);var b=Address(key);
+        return System.Text.RegularExpressions.Regex.Replace(origin.Value.Element(M+"f")!.Value,@"(\$?)([A-Z]{1,3})(\$?)(\d+)",m=>
+        {var r=Address(m.Groups[2].Value+m.Groups[4].Value);return m.Groups[1].Value+Column(r.Col+(m.Groups[1].Value=="$"?0:b.Col-a.Col))+m.Groups[3].Value+(r.Row+(m.Groups[3].Value=="$"?0:b.Row-a.Row));});
+    }
+
+    public static void PreserveUntouchedSheet(string source,string target)
+    {
+        var original=Read(source);var saved=Read(target);var before=Xml(original["xl/styles.xml"]);var after=Xml(saved["xl/styles.xml"]);
+        // Office normalizes untouched column widths and renumbers styles on SaveAs.
+        // Keep original style/string tables as a prefix; rebase the changed sheet onto them.
+        int[] Merge(string name,Func<XElement,XElement>? convert=null)
+        {
+            var baseList=before.Root!.Element(M+name);if(baseList==null){baseList=new XElement(M+name);before.Root.Add(baseList);}
+            var map=new List<int>();
+            foreach(var item in after.Root!.Element(M+name)?.Elements()??[])
+            {
+                var clone=convert==null?new XElement(item):convert(new XElement(item));
+                var elements=baseList.Elements().ToList();int index=elements.FindIndex(x=>XNode.DeepEquals(x,clone));
+                if(index<0){index=elements.Count;baseList.Add(clone);}map.Add(index);
+            }
+            baseList.SetAttributeValue("count",baseList.Elements().Count());return map.ToArray();
+        }
+        var font=Merge("fonts");var fill=Merge("fills");var border=Merge("borders");
+        var formats=before.Root!.Element(M+"numFmts");if(formats==null){formats=new XElement(M+"numFmts",new XAttribute("count",0));before.Root.AddFirst(formats);}
+        var numberMap=new Dictionary<int,int>();
+        foreach(var format in after.Root!.Element(M+"numFmts")?.Elements()??[])
+        {
+            int oldId=int.Parse(format.Attribute("numFmtId")!.Value);var code=format.Attribute("formatCode")!.Value;
+            var match=formats.Elements().FirstOrDefault(x=>(string?)x.Attribute("formatCode")==code);
+            if(match==null){int id=Math.Max(164,formats.Elements().Select(x=>int.Parse(x.Attribute("numFmtId")!.Value)+1).DefaultIfEmpty(164).Max());match=new XElement(format);match.SetAttributeValue("numFmtId",id);formats.Add(match);}
+            numberMap[oldId]=int.Parse(match.Attribute("numFmtId")!.Value);
+        }
+        formats.SetAttributeValue("count",formats.Elements().Count());
+        XElement Rebase(XElement element)
+        {
+            foreach(var (attribute,map) in new[]{("fontId",font),("fillId",fill),("borderId",border)})
+                if(element.Attribute(attribute)!=null)element.SetAttributeValue(attribute,map[int.Parse(element.Attribute(attribute)!.Value)]);
+            if(element.Attribute("numFmtId")!=null&&numberMap.TryGetValue(int.Parse(element.Attribute("numFmtId")!.Value),out var id))element.SetAttributeValue("numFmtId",id);
+            return element;
+        }
+        var bases=Merge("cellStyleXfs",Rebase);
+        var styles=Merge("cellXfs",x=>{Rebase(x);if(x.Attribute("xfId")!=null)x.SetAttributeValue("xfId",bases[int.Parse(x.Attribute("xfId")!.Value)]);return x;});
+        var sourceStrings=original.ContainsKey("xl/sharedStrings.xml")?Xml(original["xl/sharedStrings.xml"]):new XDocument(new XElement(M+"sst"));
+        var targetStrings=saved.ContainsKey("xl/sharedStrings.xml")?Xml(saved["xl/sharedStrings.xml"]):new XDocument(new XElement(M+"sst"));
+        var stringMap=new List<int>();
+        foreach(var item in targetStrings.Root!.Elements())
+        {var list=sourceStrings.Root!.Elements().ToList();int index=list.FindIndex(x=>XNode.DeepEquals(x,item));if(index<0){index=list.Count;sourceStrings.Root.Add(new XElement(item));}stringMap.Add(index);}
+        sourceStrings.Root!.SetAttributeValue("uniqueCount",sourceStrings.Root.Elements().Count());sourceStrings.Root.SetAttributeValue("count",sourceStrings.Root.Elements().Count());
+        var activePart=SheetPart(saved,"已开票");var active=Xml(saved[activePart]);
+        foreach(var element in active.Descendants())
+        {
+            if(element.Attribute("s")!=null)element.SetAttributeValue("s",styles[int.Parse(element.Attribute("s")!.Value)]);
+            if(element.Name==M+"col"&&element.Attribute("style")!=null)element.SetAttributeValue("style",styles[int.Parse(element.Attribute("style")!.Value)]);
+            if(element.Name==M+"c"&&(string?)element.Attribute("t")=="s")element.Element(M+"v")!.Value=stringMap[int.Parse(element.Element(M+"v")!.Value)].ToString();
+        }
+        void Put(string name,XDocument xml){using var ms=new MemoryStream();xml.Save(ms);saved[name]=ms.ToArray();}
+        Put("xl/styles.xml",before);Put("xl/sharedStrings.xml",sourceStrings);Put(activePart,active);
+        var sourcePart=SheetPart(original,"未开票");var targetPart=SheetPart(saved,"未开票");saved[targetPart]=original[sourcePart];
+        // 为未开票页克隆独立资源关系图；使用不冲突的新路径，避免覆盖已开票页的图片或对象。
+        var types=Xml(saved["[Content_Types].xml"]);var originalTypes=Xml(original["[Content_Types].xml"]);
+        var copied=new Dictionary<string,string>();var prefix="xl/retained/"+Guid.NewGuid().ToString("N")+"/";
+        void CloneRelations(string from,string to)
+        {
+            var sourceRel=RelPart(from);var targetRel=RelPart(to);
+            if(!original.TryGetValue(sourceRel,out var relBytes)){saved.Remove(targetRel);return;}
+            var relations=Xml(relBytes);
+            foreach(var rel in relations.Root!.Elements())
+            {
+                if((string?)rel.Attribute("TargetMode")=="External")continue;
+                var resolved=Resolve(from,rel.Attribute("Target")!.Value);
+                if(!original.ContainsKey(resolved))throw new InvalidDataException("未开票页依赖资源缺失："+resolved);
+                if(!copied.TryGetValue(resolved,out var dest))
+                {
+                    dest=prefix+copied.Count+"_"+Path.GetFileName(resolved);copied.Add(resolved,dest);saved[dest]=original[resolved];
+                    var definition=originalTypes.Root!.Elements().FirstOrDefault(x=>(string?)x.Attribute("PartName")=="/"+resolved);
+                    if(definition!=null){var clone=new XElement(definition);clone.SetAttributeValue("PartName","/"+dest);types.Root!.Add(clone);}
+                    CloneRelations(resolved,dest);
+                }
+                rel.SetAttributeValue("Target","/"+dest);
+            }
+            Put(targetRel,relations);
+        }
+        foreach(var definition in originalTypes.Root!.Elements().Where(x=>x.Name.LocalName=="Default"))
+            if(!types.Root!.Elements().Any(x=>x.Name.LocalName=="Default"&&(string?)x.Attribute("Extension")== (string?)definition.Attribute("Extension")))types.Root.Add(new XElement(definition));
+        CloneRelations(sourcePart,targetPart);Put("[Content_Types].xml",types);
+        var temp=target+".preserving";if(File.Exists(temp))File.Delete(temp);
+        using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var item in saved){using var s=zip.CreateEntry(item.Key,CompressionLevel.Optimal).Open();s.Write(item.Value);}
+        File.Move(temp,target,true);
+    }
+}

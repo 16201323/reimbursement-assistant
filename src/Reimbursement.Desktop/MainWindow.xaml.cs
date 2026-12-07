@@ -1,0 +1,159 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Reimbursement.Desktop.ViewModels;
+
+namespace Reimbursement.Desktop;
+
+public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
+{
+    public MainViewModel Model { get; } = new(Environment.GetCommandLineArgs().Contains("--demo"));
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool? _compact;
+    private GridLength _lastListWidth = new(1.8, GridUnitType.Star), _lastPreviewWidth = new(1, GridUnitType.Star);
+    private Views.UpdateWindow? _updateWindow;
+    private bool _allowClose;
+    public MainWindow()
+    {
+        InitializeComponent(); DataContext = Model;
+        Model.NewTaskConfirmationRequested += () =>
+        {
+            if (MessageBox.Show(this, "新建任务将放弃当前未导出的任务。是否继续？\n原文件不会被删除。", "新建任务", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+                Model.NewTask();
+        };
+        Model.RemoveConfirmationRequested += row =>
+        {
+            if(MessageBox.Show(this,$"确定从本任务移除“{row.FileName}”？\n原始文件不会删除。","移除发票",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK)Model.RemoveInvoice(row);
+        };
+        Model.ImportRequested += ImportRequested;
+        Model.AppendRequested += AppendRequested;
+        Model.ExportRequested += ExportRequested;
+        Model.IssuesChanged += () => Dispatcher.BeginInvoke(new Action(()=>Errors_Click(this,new RoutedEventArgs())));
+
+        _timer.Tick += (_, _) => Model.Tick();
+        Closed += (_, _) => { _timer.Stop(); Model.Stop(); _updateWindow?.Close(); };
+        Closing += async (_,e) =>
+        {
+            if(_allowClose||Model.IsDemo)return;
+            e.Cancel=true;
+            if((Model.HasUnexportedContent||Model.IsBusy)&&MessageBox.Show(this,"当前有未导出的内容或正在进行的任务。关闭将结束当前任务，原文件不会删除。是否继续？","关闭报销助手",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
+            await Model.ShutdownAsync();_allowClose=true;_=Dispatcher.BeginInvoke(new Action(Close));
+        };
+    }
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        Width = Math.Min(1440, SystemParameters.WorkArea.Width - 40);
+        Height = Math.Min(900, SystemParameters.WorkArea.Height - 40);
+        Model.Update.Check("发现新版", false); _timer.Start(); Adapt();
+    }
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e) => Adapt();
+    private void Pane_Checked(object sender, RoutedEventArgs e) { if (IsLoaded) Adapt(true); }
+    private void Adapt(bool force = false)
+    {
+        if (Workspace is null) return;
+        var compact = ActualWidth < 1200;
+        if (!force && _compact == compact) return;
+        if (compact && _compact == false) { _lastListWidth = ListColumn.Width; _lastPreviewWidth = PreviewColumn.Width; }
+        _compact = compact;
+        PaneButtons.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        PaneSplitter.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        DividerColumn.Width = new(compact ? 0 : 16);
+        if (compact)
+        {
+            var preview = PreviewTab.IsChecked == true;
+            ListPanel.Visibility = preview ? Visibility.Collapsed : Visibility.Visible;
+            PreviewPanel.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+            ListColumn.Width = new(1, GridUnitType.Star); PreviewColumn.Width = new(0);
+            Grid.SetColumn(PreviewPanel, 0);
+        }
+        else
+        {
+            ListPanel.Visibility = PreviewPanel.Visibility = Visibility.Visible;
+            Grid.SetColumn(PreviewPanel, 2); ListColumn.Width = _lastListWidth; PreviewColumn.Width = _lastPreviewWidth;
+        }
+    }
+    private void Wide_Click(object sender, RoutedEventArgs e) { WindowState = WindowState.Normal; Width = Math.Min(1440, SystemParameters.WorkArea.Width - 40); Height = Math.Min(900, SystemParameters.WorkArea.Height - 40); }
+    private void Narrow_Click(object sender, RoutedEventArgs e) { WindowState = WindowState.Normal; Width = 1000; Height = Math.Min(820, SystemParameters.WorkArea.Height - 40); }
+    private void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateWindow is { IsVisible: true }) { _updateWindow.Activate(); return; }
+        _updateWindow = new(Model) { Owner = this }; _updateWindow.Show();
+    }
+    private void BeginUpdate_Click(object sender, RoutedEventArgs e) { Model.Update.BeginDownload(); Update_Click(sender, e); }
+    private async void ImportRequested(string? kind)
+    {
+        if(Model.IsBusy)return;
+        var dialog=new Views.InvoiceImportWindow{Owner=this};
+        if(dialog.ShowDialog()==true)await Model.ImportAsync(dialog.SelectedPaths);
+    }
+    private void Files_DragOver(object sender,DragEventArgs e){e.Effects=!Model.IsBusy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;}
+    private async void Files_Drop(object sender,DragEventArgs e){e.Handled=true;if(!Model.IsBusy&&e.Data.GetData(DataFormats.FileDrop) is string[] paths)await Model.ImportAsync(paths);}
+    private async void AppendRequested()
+    {
+        if(Model.HasUnexportedContent&&MessageBox.Show(this,"载入历史报销单将替换当前未导出任务。是否继续？","继续已有报销单",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
+        var dialog=new Microsoft.Win32.OpenFileDialog{Filter="Excel 报销单|*.xlsx"};if(dialog.ShowDialog(this)==true)await Model.ReadHistoryAsync(dialog.FileName);
+    }
+    private async void ExportRequested()
+    {
+        var dialog=new Microsoft.Win32.SaveFileDialog{Filter="Excel 报销单|*.xlsx",FileName=$"报销单_{Model.Year:D4}{Model.Month:D2}.xlsx",OverwritePrompt=true};
+        if(dialog.ShowDialog(this)==true)await Model.ExportAsync(dialog.FileName);
+    }
+    private Window? _errorsWindow;
+    private void Errors_Click(object sender, RoutedEventArgs e)
+    {
+        if(!Model.IsDemo)
+        {
+            if(_errorsWindow is {IsVisible:true}){_errorsWindow.Activate();return;}
+            _errorsWindow=new Window{Owner=this,Title="读取与识别异常",Width=720,Height=440,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+            var root=new DockPanel{Margin=new Thickness(20)};var list=new ListBox{ItemsSource=Model.Issues};
+            var template=new DataTemplate(typeof(ImportProblem));var panel=new FrameworkElementFactory(typeof(StackPanel));
+            foreach(var property in new[]{nameof(ImportProblem.Origin),nameof(ImportProblem.Message),nameof(ImportProblem.Path)})
+            {
+                var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(property));text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);text.SetValue(TextBlock.MarginProperty,new Thickness(0,3,0,3));panel.AppendChild(text);
+            }
+            template.VisualTree=panel;list.ItemTemplate=template;
+            var actions=new WrapPanel();DockPanel.SetDock(actions,Dock.Bottom);
+            foreach(var folder in new[]{false,true}){var button=new Wpf.Ui.Controls.Button{Content=folder?"打开所在文件夹":"打开文件",Margin=new Thickness(0,12,10,0)};button.Click+=(_,_)=>{try{Services.LocalFiles.Open((list.SelectedItem as ImportProblem)?.Path,folder);}catch(Exception ex){MessageBox.Show(_errorsWindow,ex.Message);}};actions.Children.Add(button);}
+            root.Children.Add(actions);root.Children.Add(list);_errorsWindow.Content=root;_errorsWindow.Show();return;
+        }
+        var rows = Model.Invoices.Where(i => !i.IsEligible && !i.IsHistorical).ToList();
+        var window = new Window { Owner = this, Title = "异常详情 · 模拟数据", Width = 660, Height = 460, WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = FontFamily, FontSize = 14 };
+        var stack = new StackPanel { Margin = new(24) };
+        stack.Children.Add(new TextBlock { Text = $"{rows.Count} 张演示异常票，不阻塞其他正常票", FontSize = 20, Margin = new(0, 0, 0, 16) });
+        foreach (var row in rows)
+        {
+            stack.Children.Add(new TextBlock { Text = $"{row.FileName} · {row.Status}", FontWeight = FontWeights.SemiBold, Margin = new(0, 14, 0, 6) });
+            stack.Children.Add(new TextBlock { Text = row.Explanation, TextWrapping = TextWrapping.Wrap });
+            var actions = new WrapPanel();
+            foreach (var label in new[] { "打开文件", "打开所在文件夹", "来源压缩包" })
+                actions.Children.Add(new Wpf.Ui.Controls.Button { Content = label, Margin = new(0, 8, 8, 0), Command = Model.ExplainCommand, CommandParameter = label });
+            stack.Children.Add(actions);
+        }
+        window.Content = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; window.Show();
+    }
+    private void InvoiceGrid_KeyDown(object sender, KeyEventArgs e)
+    {
+        // 不覆盖有焦点的复选框：由其默认 Space 行为切换，避免翻转两次。
+        if (e.Key == Key.Space && e.OriginalSource is not CheckBox && Keyboard.FocusedElement is not CheckBox && Model.SelectedInvoice is { } row)
+        { row.IsIncluded = !row.IsIncluded; e.Handled = true; }
+    }
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F6)
+        {
+            if (_compact == true) { PreviewTab.IsChecked = !PreviewTab.IsChecked; ListTab.IsChecked = !PreviewTab.IsChecked; Adapt(true); }
+            if (InvoiceGrid.IsKeyboardFocusWithin) PreviewPanel.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); else InvoiceGrid.Focus();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && PreviewPanel.IsKeyboardFocusWithin)
+        {
+            if (e.Key is Key.Add or Key.OemPlus) { Model.Zoom += .1; e.Handled = true; }
+            if (e.Key is Key.Subtract or Key.OemMinus) { Model.Zoom -= .1; e.Handled = true; }
+        }
+    }
+}
+
+
+
+

@@ -1,0 +1,226 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Reimbursement.Desktop.Infrastructure;
+using Reimbursement.Desktop.Models;
+using Reimbursement.Desktop.Services;
+
+namespace Reimbursement.Desktop.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    public bool IsDemo { get; }
+    public ObservableCollection<ImportProblem> Issues { get; } = [];
+    public AppSettings Settings { get; private set; } = new();
+    public string RuntimeStatus { get; private set; } = "等待导入发票";
+    public double RuntimeProgress { get; private set; }
+    public bool IsIndeterminate { get; private set; }
+    public ImageSource? PreviewImage { get; private set; }
+    public bool IsPreviewBusy { get; private set; }
+    public string PreviewMessage { get; private set; } = "选择发票以查看原件";
+    public string? LastExportPath { get; private set; }
+    public bool HasExport => LastExportPath != null;
+    private string _taskDirectory = "", _historyFile = "";
+    private readonly List<string> _ownedTaskDirectories = [];
+    private readonly WorkerClient _worker = new();
+    private readonly Dictionary<string,string> _firstRows = new();
+    private CancellationTokenSource? _operation, _previewOperation;
+    private bool _shuttingDown;
+    public event Action<string?>? ImportRequested;
+    public event Action? AppendRequested, ExportRequested, IssuesChanged;
+    public RelayCommand OpenFileCommand { get; private set; } = null!;
+    public RelayCommand OpenFolderCommand { get; private set; } = null!;
+
+    public RelayCommand LocateFirstCommand { get; private set; } = null!;
+    public RelayCommand OpenExportCommand { get; private set; } = null!;
+    private CompanyProfile CurrentCompany => Settings.Companies.FirstOrDefault(c=>c.Name==Company) ?? throw new InvalidDataException("请先配置公司名称与税号");
+    private string MonthKey => $"{Year:D4}-{Month:D2}";
+    private void InitializeReal()
+    {
+        try{Settings=SettingsStore.Load();}catch(Exception ex){Notice="配置读取失败，请检查公司配置："+ex.Message;LocalFiles.Log("读取配置",ex);}
+        ReloadCompanies();ResetReal();
+        OpenFileCommand=new(p=>OpenFile(p as InvoiceRow ?? SelectedInvoice,false));
+        OpenFolderCommand=new(p=>OpenFile(p as InvoiceRow ?? SelectedInvoice,true));
+
+        LocateFirstCommand=new(_=>{if(SelectedInvoice?.FirstRowId is not {} first)return;Category="全部";SelectedInvoice=Invoices.FirstOrDefault(i=>i.RowId==first);if(SelectedInvoice is null)Notice="首张已移除；重复票不会自动转正。";});
+        OpenExportCommand=new(p=>{try{LocalFiles.Open(LastExportPath,p as string=="folder");}catch(Exception ex){Report(ex);}},_=>LastExportPath!=null);
+    }
+
+    public void ReloadCompanies()
+    {
+        var previous=Company;Companies.Clear();foreach(var c in Settings.Companies)Companies.Add(c.Name);
+        if(CanChangeCompany||string.IsNullOrEmpty(_company)||!Companies.Contains(_company))_company=Companies.Contains(previous)?previous:Companies.FirstOrDefault()??"";
+        Refresh();
+    }
+    private void ResetReal()
+    {
+        _previewOperation?.Cancel();_taskDirectory=LocalFiles.NewTaskDirectory();_ownedTaskDirectories.Add(_taskDirectory);_historyFile="";
+        foreach(var row in Invoices)row.PropertyChanged-=RowChanged;
+        Invoices.Clear();Issues.Clear();_firstRows.Clear();_selected=null;_category="全部";_exported=false;IsAppend=false;IsBusy=false;_year=DateTime.Today.Year;_month=DateTime.Today.Month;
+        PreviewImage=null;RuntimeStatus="等待导入发票";Notice="";LastExportPath=null;VisibleInvoices.Refresh();Refresh();
+    }
+    private void Begin(string stage)
+    {
+        _operation?.Dispose();_operation=new();IsBusy=true;_cancelling=false;_elapsed=0;_exported=false;RuntimeStatus=stage;RuntimeProgress=0;Refresh();
+    }
+    private void End(string status)
+    {IsBusy=false;_cancelling=false;IsIndeterminate=false;RuntimeStatus=status;Refresh();if(Issues.Count>0&&!_shuttingDown)IssuesChanged?.Invoke();}
+    private void WorkerProgress(string stage,int done,int total) => Application.Current.Dispatcher.BeginInvoke(new Action(()=>
+    {RuntimeStatus=total>0?$"{stage} {done}/{total}":$"{stage} · 已发现 {done} 个 PDF";IsIndeterminate=total==0;RuntimeProgress=total>0?done*100d/total:0;Refresh();}));
+    public void Report(Exception ex,string? path=null)
+    {
+        LocalFiles.Log("处理失败",ex);if(_shuttingDown)return;Notice=ex.Message;Issues.Add(new(path??"任务",ex.Message,path));IssuesChanged?.Invoke();
+    }
+    private static InvoiceRow From(Invoice? data,string path,string origin,string[] sources,string? error=null,bool historical=false,string? id=null) => new()
+    {
+        RowId=id??Guid.NewGuid().ToString("N"),Data=data,OriginalPath=path,SourceFiles=sources,FileName=origin.Split('→').Last().Trim(),Source=origin,
+        InvoiceNumber=data?.Number??"未识别",Category=data?.Category??"未识别",Buyer=data?.Buyer??"未识别",Date=data is null?DateTime.MinValue:DateTime.ParseExact(data.Date,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),DateSource=data?.DateSource??"未识别",Amount=data?.Amount??0,Pages=data?.Pages??1,
+        Status=data is null?error?.Contains("含多张发票")==true?"含多张发票":"识别失败":"可纳入",Explanation=error??"字段识别完成，原件未修改。",IsHistorical=historical
+    };
+    private void AddRow(InvoiceRow row){row.IsIncluded=row.IsEligible;row.PropertyChanged+=RowChanged;Invoices.Add(row);}
+    private void PruneLedger()
+    {
+        foreach(var key in _firstRows.Keys.Where(k=>!Invoices.Any(r=>r.Data?.Identity==k)).ToArray())_firstRows.Remove(key);
+        Revalidate();
+    }
+    private void Revalidate()
+    {
+        if(IsDemo||!Settings.Companies.Any(c=>c.Name==Company))return;
+        var groups=Invoices.Where(r=>r.Data!=null).GroupBy(r=>r.Data!.Identity).ToDictionary(g=>g.Key,g=>g.ToArray());
+        var conflicts=groups.ToDictionary(g=>g.Key,g=>g.Value.Select(r=>(r.Data!.Amount,r.Data.Date,Buyer:BusinessRules.Normalize(r.Data.Buyer))).Distinct().Skip(1).Any());
+        foreach(var row in Invoices.Where(r=>r.Data!=null))
+        {
+            var invoice=row.Data!;
+            if(!_firstRows.TryGetValue(invoice.Identity,out var first)){first=row.RowId;_firstRows.Add(invoice.Identity,first);}
+            row.FirstRowId=first;
+            bool conflict=conflicts[invoice.Identity];
+            var status=conflict?"同号信息冲突":first!=row.RowId?"重复发票":BusinessRules.Validate(invoice,CurrentCompany,MonthKey);
+            var reason=status switch{"重复发票"=>Invoices.Any(r=>r.RowId==first)?"同票仅首张具有可选资格；可定位首张。":"首张已移除。请移除该号码的全部相关项后重新导入。","非本月"=>$"归属月份 {invoice.Date[..7]}，当前任务 {MonthKey}","抬头不符"=>"购买方与当前公司不一致","税号不符"=>"购买方税号与当前公司不一致","可纳入"=>"可纳入本次报销；未进行联网真伪查验。",_=>status};
+            row.SetState(status,reason);
+            if(row.IsHistorical&&status!="可纳入")throw new InvalidDataException("历史附件校验失败："+reason);
+        }
+        VisibleInvoices.SortDescriptions.Clear();VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Date),System.ComponentModel.ListSortDirection.Ascending));VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Category),System.ComponentModel.ListSortDirection.Ascending));
+        VisibleInvoices.Refresh();Refresh();
+    }
+    public async Task ImportAsync(string[] paths)
+    {
+        if(IsBusy||paths.Length==0)return;
+        try{_=CurrentCompany;}catch(Exception ex){Report(ex);return;}
+        Begin("扫描文件");IsIndeterminate=true;var discovered=new List<DiscoveredFile>();int next=0;
+        try
+        {
+            var found=await _worker.RunAsync(new("discover",_taskDirectory,Inputs:paths),_operation!.Token,WorkerProgress);
+            discovered=found.Files??[];foreach(var error in found.Errors??[])Issues.Add(error);
+            for(;next<discovered.Count;next++)
+            {
+                _operation.Token.ThrowIfCancellationRequested();var file=discovered[next];RuntimeStatus=$"识别 {next+1}/{discovered.Count}";IsIndeterminate=false;RuntimeProgress=next*100d/discovered.Count;Refresh();
+                InvoiceRow row;
+                try
+                {
+                    var result=await _worker.RunAsync(new("parse",_taskDirectory,Inputs:[file.Origin],File:file.Path),_operation.Token);
+                    var invoice=result.Invoices!.Single() with {SourceFiles=file.Sources};row=From(invoice,file.Path,file.Origin,file.Sources);
+                }
+                catch(OperationCanceledException){throw;}
+                catch(Exception ex){row=From(null,file.Path,file.Origin,file.Sources,ex.Message);Issues.Add(new(file.Origin,ex.Message,file.Path));LocalFiles.Log("识别失败",ex);}
+                AddRow(row);Revalidate();if(SelectedInvoice==null)SelectedInvoice=row;
+            }
+            Notice=$"已处理 {discovered.Count} 个 PDF；{ProblemCount} 张不可纳入。";End("导入完成");
+        }
+        catch(OperationCanceledException)
+        {
+            foreach(var file in discovered.Skip(next)){var row=From(null,file.Path,file.Origin,file.Sources,"已取消，未处理");row.SetState("已取消","本次未识别，不纳入报销。可重新识别或移除。");AddRow(row);}
+            End("已取消并完成结算；文件发现若未结束，数量未完整统计");
+        }
+        catch(Exception ex){Report(ex);End("导入未完成，请查看异常详情");}
+    }
+    private async Task RetryRealAsync(InvoiceRow? row)
+    {
+        if(IsBusy||row?.OriginalPath==null||row.IsHistorical)return;var wasIncluded=row.IsIncluded;var wasEligible=row.IsEligible;Begin("重新识别一张发票");row.SetRetrying(true);
+        try
+        {
+            var result=await _worker.RunAsync(new("parse",_taskDirectory,Inputs:[row.Source],File:row.OriginalPath),_operation!.Token);
+            var updated=From(result.Invoices!.Single(),row.OriginalPath,row.Source,row.SourceFiles,id:row.RowId);
+            var index=Invoices.IndexOf(row);row.PropertyChanged-=RowChanged;updated.PropertyChanged+=RowChanged;Invoices[index]=updated;Revalidate();if(wasEligible&&updated.IsEligible)updated.IsIncluded=wasIncluded;SelectedInvoice=updated;End("重新识别完成");
+        }
+        catch(Exception ex){row.SetRetrying(false);row.SetState("识别失败",ex is OperationCanceledException?"已取消重新识别":ex.Message);if(ex is not OperationCanceledException)Report(ex,row.OriginalPath);End("重新识别结束");}
+    }
+    public async Task ReadHistoryAsync(string path)
+    {
+        if(IsBusy)return;Begin("读取历史报销单");
+        try
+        {
+            var result=await _worker.RunAsync(new("history",_taskDirectory,File:path),_operation!.Token,WorkerProgress);
+            var company=Settings.Companies.FirstOrDefault(c=>result.Invoices!.All(i=>BusinessRules.Normalize(i.Buyer)==BusinessRules.Normalize(c.Name)&&(i.TaxNumber.Length==0||i.TaxNumber.Equals(c.TaxNumber,StringComparison.OrdinalIgnoreCase))))??throw new InvalidDataException("历史购买方未匹配公司配置，请先添加正确公司");
+            foreach(var row in Invoices)row.PropertyChanged-=RowChanged;Invoices.Clear();_firstRows.Clear();Issues.Clear();
+            _company=company.Name;_year=int.Parse(result.Month![..4]);_month=int.Parse(result.Month[5..]);IsAppend=true;_historyFile=path;
+            foreach(var invoice in result.Invoices!)AddRow(From(invoice,invoice.Path,invoice.Origin,[],historical:true));
+            Revalidate();SelectedInvoice=Invoices.FirstOrDefault();Notice="历史原件及每日金额已校验；原报销单只读保留。";End("历史报销单已载入");
+        }
+        catch(Exception ex){Report(ex,path);End("历史报销单未载入");}
+    }
+    public async Task ExportAsync(string target)
+    {
+        if(!CanExport)return;
+        if(!IsAppend && Path.GetFullPath(LocalFiles.Template()).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)){Report(new InvalidOperationException("不能覆盖只读模板，请另存结果"));return;}
+        if(Invoices.Any(r=>r.OriginalPath!=null&&Path.GetFullPath(r.OriginalPath).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)) || IsAppend&&Path.GetFullPath(_historyFile).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase))
+        {Report(new InvalidOperationException("不能覆盖原始发票或历史报销单，请另存为新文件"));return;}
+        var selected=Invoices.Where(r=>r.IsIncluded).Select(r=>r.Data??throw new InvalidDataException("所选发票数据缺失")).ToList();
+        Begin("准备导出");string temp=Path.Combine(Path.GetDirectoryName(target)!,"."+Guid.NewGuid().ToString("N")+".xlsx");
+        try
+        {
+            await _worker.RunAsync(new("export",_taskDirectory,Source:IsAppend?_historyFile:LocalFiles.Template(),Target:temp,Month:MonthKey,Office:Settings.Office,Invoices:selected,NewWorkbook:!IsAppend),_operation!.Token,WorkerProgress);
+            File.Move(temp,target,true);LastExportPath=target;_exported=true;
+            Notice=$"已导出 {selected.Count} 张，合计 ¥{selected.Sum(i=>i.Amount):N2}，未纳入 {ExcludedCount} 张。";End("导出及原件核验完成");
+        }
+        catch(Exception ex){Report(ex);End(ex is OperationCanceledException?"已取消导出，原有文件未改动":"导出失败，未发布结果文件");}
+        finally{if(File.Exists(temp))try{File.Delete(temp);}catch(IOException){}}
+    }
+    private int _previewGeneration;
+    private async Task LoadPreviewAsync()
+    {
+        _previewOperation?.Cancel();_previewOperation?.Dispose();_previewOperation=new();int generation=++_previewGeneration;
+        var row=SelectedInvoice;PreviewImage=null;PreviewMessage="正在渲染原件…";IsPreviewBusy=true;Refresh();
+        try
+        {
+            if(row?.OriginalPath==null||!File.Exists(row.OriginalPath)){PreviewMessage="此条目尚无可打开的 PDF 原件";return;}
+            var result=await _worker.RunAsync(new("preview",_taskDirectory,File:row.OriginalPath,Page:Page),_previewOperation.Token);
+            if(generation!=_previewGeneration)return;
+            var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.UriSource=new Uri(result.PreviewPath!);image.EndInit();image.Freeze();PreviewImage=image;Notify(nameof(PreviewImage));PreviewMessage="";
+        }
+        catch(OperationCanceledException){}
+        catch(Exception ex){if(generation==_previewGeneration){PreviewMessage="预览失败："+ex.Message;LocalFiles.Log("预览失败",ex);}}
+        finally{if(generation==_previewGeneration){IsPreviewBusy=false;Refresh();}}
+    }
+    private void OpenFile(InvoiceRow? row,bool folder){try{LocalFiles.Open(row?.OriginalPath,folder);}catch(Exception ex){Report(ex,row?.OriginalPath);}}
+    public void Stop(){_operation?.Cancel();_previewOperation?.Cancel();}
+    public async Task ShutdownAsync()
+    {
+        _shuttingDown=true;Stop();await WorkerClient.StopAllAsync();
+        var root=Path.GetFullPath(Path.Combine(SettingsStore.Root,"Tasks"))+Path.DirectorySeparatorChar;
+        foreach(var dir in _ownedTaskDirectories)
+        {
+            var path=Path.GetFullPath(dir);if(!path.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;
+            try{Directory.Delete(path,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+    public async Task StartUpdateAsync()
+    {
+        if(!CanInstallUpdate||Update.DownloadedPackage==null)throw new InvalidOperationException("更新条件尚未满足");
+        // 开发目录包含多文件时不可用单 EXE 替换；只允许对单文件发布版执行便携更新。
+        if(!Services.WorkerClient.IsSingleFile)throw new InvalidOperationException("当前为开发目录，请使用单文件发布版执行更新");
+        var request=new WorkerRequest("apply-update",_taskDirectory,File:Update.DownloadedPackage,Target:Environment.ProcessPath,ParentProcessId:Environment.ProcessId,ExpectedHash:Update.PackageHash);
+        var installDirectory=Path.Combine(SettingsStore.Root,"Updates","Install-"+Guid.NewGuid());Directory.CreateDirectory(installDirectory);
+        var file=Path.Combine(installDirectory,"install-update.json");await File.WriteAllTextAsync(file,System.Text.Json.JsonSerializer.Serialize(request with { WorkDirectory=installDirectory }));
+        var exe=await Services.WorkerClient.UpdateHelperAsync();
+        var start=Services.WorkerClient.WorkerStart(file,exe);
+        _=System.Diagnostics.Process.Start(start)??throw new IOException("无法启动更新进程");
+        Application.Current.Shutdown();
+    }
+}
+
+
+
+

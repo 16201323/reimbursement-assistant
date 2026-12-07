@@ -1,0 +1,22 @@
+{
+  "Companies": [
+    {
+      "Name": "合肥诚纬科技有限公司",
+      "TaxNumber": "91340102MAKN8GLW7H",
+      "Address": "安徽省合肥市瑶海区龙岗综合经济开发区包公大道南侧兆盛仓储工业园1幢综合楼909室",
+      "Account": "34050145090100001124",
+      "Bank": "中国建设银行股份有限公司合肥桐城路支行"
+    },
+    {
+      "Name": "中国直升机设计研究所",
+      "TaxNumber": "12100000858260583P",
+      "Address": "",
+      "Account": "",
+      "Bank": ""
+    }
+  ],
+  "Office": "auto",
+  "NoProgressTimeoutSeconds": 180,
+  "UpdateManifestUrl": "",
+  "UpdatePublicKeyPem": ""
+}

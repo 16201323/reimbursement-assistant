@@ -1,0 +1,129 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+internal record OfficeJob(string Kind,string Source,string Target,string Month,List<Invoice> All,List<string> NewNumbers,string Assets,bool NewWorkbook,bool Patch=true,bool SetTestNote=false,bool SaveOnly=false);
+internal static class Office
+{
+    [DllImport("ole32.dll",PreserveSig=false)] static extern void CoCreateInstance(in Guid clsid,IntPtr outer,uint context,in Guid iid,[MarshalAs(UnmanagedType.IDispatch)]out object instance);
+    [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    static readonly string[] Categories=["住宿费","车辆费","交通票据","其他费用"];
+    public static object Export(OfficeJob job)
+    {
+        var watch=Stopwatch.StartNew();var existingPids=Process.GetProcesses().Select(p=>p.Id).ToHashSet();
+        var clsid=new Guid(job.Kind=="excel"?"00024500-0000-0000-C000-000000000046":"45540001-5750-5300-4B49-4E47534F4655");
+        CoCreateInstance(clsid,IntPtr.Zero,4u|(job.Kind=="excel"?0x80000u:0x40000u),new Guid("00020400-0000-0000-C000-000000000046"),out var instance);
+        dynamic app=instance;dynamic? book=null;var snapshots=new List<object>();uint officePid=0;
+        try
+        {
+            app.Visible=false;app.DisplayAlerts=false;
+            try{GetWindowThreadProcessId(new IntPtr((int)app.Hwnd),out officePid);}
+            catch{ /* Some WPS versions omit Hwnd; do not guess or kill unrelated processes. */ }
+            long officeStarted=0;try{if(officePid!=0)using(var process=Process.GetProcessById((int)officePid))officeStarted=process.StartTime.ToUniversalTime().Ticks;}catch(ArgumentException){}
+            Console.WriteLine(JsonSerializer.Serialize(new{type="office",pid=officePid,started=officeStarted,owned=officePid!=0&&!existingPids.Contains((int)officePid)}));
+            if(officePid!=0&&!existingPids.Contains((int)officePid))Program.OwnedOffice[(int)officePid]=officeStarted;
+            book=app.Workbooks.Open(Path.GetFullPath(job.Source),0,true);dynamic s=book.Worksheets["已开票"];
+            if(job.SaveOnly)
+            {
+                int objectCount=s.OLEObjects().Count;book.SaveAs(Path.GetFullPath(job.Target),51);book.Close(false);book=null;
+                WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target);
+                return new{job.Kind,job.Target,count=objectCount,saveOnly=true,totalSeconds=watch.Elapsed.TotalSeconds};
+            }
+            if(!Convert.ToString(s.Cells[1,1].Value2)!.Contains("时间")||!Convert.ToString(s.Cells[1,2].Value2)!.Contains("住宿"))
+                throw new InvalidDataException("已开票表头不符合正式模板");
+            var month=DateTime.ParseExact(job.Month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture);int days=DateTime.DaysInMonth(month.Year,month.Month);
+            int previousDays=0;for(int row=2;row<40;row++){if(Convert.ToString(s.Cells[row,1].Value2)=="总计")break;previousDays++;}
+            if(previousDays is <28 or >31)throw new InvalidDataException("历史日期区或总计无法确定");
+            if(!job.NewWorkbook)
+            {
+                string rawDate = Convert.ToString(s.Cells[2,1].Value2, CultureInfo.InvariantCulture)!;
+                var history=rawDate.Length==8 && DateTime.TryParseExact(rawDate,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsedDate) ? parsedDate : DateTime.FromOADate(Convert.ToDouble(s.Cells[2,1].Value2));
+                if(history.Year!=month.Year||history.Month!=month.Month)throw new InvalidDataException("历史月份与追加月份不符");
+            }
+            if(days>previousDays)s.Rows[$"{previousDays+2}:{days+1}"].Insert();
+            if(days<previousDays)s.Rows[$"{days+2}:{previousDays+1}"].Delete();
+            for(int day=1;day<=days;day++){s.Cells[day+1,1].Value2=month.AddDays(day-1).ToOADate();s.Cells[day+1,1].NumberFormat="yyyymmdd";}
+            s.Cells[days+2,1].Value2="总计";
+            var starts=new int[4];var sizes=new int[4];var headers=new string[4];int next=7;
+            for(int i=0;i<4;i++)
+            {
+                starts[i]=next;sizes[i]=(int)s.Cells[1,next].MergeArea.Columns.Count;headers[i]=Convert.ToString(s.Cells[1,next].Value2)??"";
+                next+=sizes[i];
+            }
+            int noteColumn=next;if(!Convert.ToString(s.Cells[1,noteColumn].Value2)!.Contains("备注"))throw new InvalidDataException("备注表头未找到");
+            if(job.SetTestNote){s.Cells[2,noteColumn].Value2="技术验证备注：首日保留";s.Cells[2,noteColumn].Font.Bold=true;s.Cells[days+2,noteColumn].Value2="技术验证备注：总计保留";}
+            var noteBefore=new List<(int Row,string Value,bool Bold)>();
+            for(int row=2;row<=days+2;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",(bool)s.Cells[row,noteColumn].Font.Bold));
+            for(int i=0;i<4;i++)s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]].UnMerge();
+            int addedColumns=0;
+            for(int i=0;i<4;i++)
+            {
+                int needed=job.All.Where(x=>x.Category==Categories[i]).GroupBy(x=>x.Date).Select(x=>x.Count()).DefaultIfEmpty(0).Max();
+                if(needed>sizes[i])
+                {
+                    int delta=needed-sizes[i],at=starts[i]+sizes[i];
+                    for(int n=0;n<delta;n++)s.Columns[at].Insert();
+                    sizes[i]+=delta;addedColumns+=delta;for(int j=i+1;j<4;j++)starts[j]+=delta;noteColumn+=delta;
+                }
+            }
+            for(int i=0;i<4;i++)
+            {
+                dynamic area=s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]];area.Merge();s.Cells[1,starts[i]].Value2=headers[i];
+            }
+            foreach(var note in noteBefore)
+                if((Convert.ToString(s.Cells[note.Row,noteColumn].Formula)??"")!=note.Value||(bool)s.Cells[note.Row,noteColumn].Font.Bold!=note.Bold)
+                    throw new InvalidDataException("扩列后备注内容/公式/粗体变化");
+            s.Range[$"B2:E{days+1}"].ClearContents();
+            foreach(var group in job.All.GroupBy(x=>(x.Date,x.Category)))
+            {
+                var date=DateTime.ParseExact(group.Key.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
+                if(date.Year!=month.Year||date.Month!=month.Month)throw new InvalidDataException("非本月发票不可导出");
+                int col=Array.IndexOf(Categories,group.Key.Category)+2;if(col<2)throw new InvalidDataException("未知类别");
+                s.Cells[date.Day+1,col].Value2=(double)group.Sum(x=>x.Amount);
+            }
+            for(int row=2;row<=days+1;row++){s.Cells[row,6].Formula=$"=SUM(B{row}:E{row})";s.Rows[row].RowHeight=80;}
+            for(int col=2;col<=6;col++){var letter=WorkbookPackage.Column(col);s.Cells[days+2,col].Formula=$"=SUM({letter}2:{letter}{days+1})";}
+            s.Range[$"B2:F{days+2}"].NumberFormat="0.00";
+            // 在新文件里重建已开票附件，允许接收没有本程序对象名称的合法历史表；原文件只读。
+            dynamic priorObjects = s.OLEObjects();
+            for (int i=(int)priorObjects.Count;i>=1;i--) priorObjects.Item(i).Delete();
+            foreach(var invoice in job.All)
+            {
+                dynamic objects=s.OLEObjects();dynamic cell=s.Cells[DateTime.Parse(invoice.Date).Day+1,starts[Array.IndexOf(Categories,invoice.Category)]];
+                dynamic obj=objects.Add(Type.Missing,invoice.Path,false,true,Type.Missing,Type.Missing,"PDF "+invoice.Identity,(double)cell.Left,(double)cell.Top,85d,41d);
+                obj.Name="PDF_"+invoice.Identity;
+            }
+            var presentations=new List<(Invoice,float,float)>();
+            dynamic allObjects=s.OLEObjects();if((int)allObjects.Count!=job.All.Count)throw new InvalidDataException("附件数量不一致");
+            // Map by persistent object name, not list position, after column insertion and app reopening.
+            for(int i=1;i<=(int)allObjects.Count;i++)
+            {
+                dynamic obj=allObjects.Item(i);string name=obj.Name;
+                var invoice=job.All.Single(x=>name=="PDF_"+x.Identity);int groupIndex=Array.IndexOf(Categories,invoice.Category);
+                var siblings=job.All.Where(x=>x.Date==invoice.Date&&x.Category==invoice.Category).OrderBy(x=>x.Identity,StringComparer.Ordinal).ToArray();
+                int offset=Array.FindIndex(siblings,x=>x.Identity==invoice.Identity);dynamic cell=s.Cells[DateTime.Parse(invoice.Date).Day+1,starts[groupIndex]+offset];
+                obj.ShapeRange.LockAspectRatio=0;
+                obj.Width=Math.Max(10,Math.Min(110,(double)cell.Width-8));obj.Height=52;
+                obj.Left=(double)cell.Left+((double)cell.Width-(double)obj.Width)/2;
+                obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;obj.Placement=1;
+                double dx=(double)obj.Left+(double)obj.Width/2-((double)cell.Left+(double)cell.Width/2),dy=(double)obj.Top+(double)obj.Height/2-((double)cell.Top+(double)cell.Height/2);
+                if(Math.Abs(dx)>.6||Math.Abs(dy)>.6)throw new InvalidDataException($"附件中心误差过大 {dx},{dy}");
+                presentations.Add((invoice,(float)(double)obj.Width,(float)(double)obj.Height));snapshots.Add(new{invoice.Identity,dx,dy,row=DateTime.Parse(invoice.Date).Day+1,col=starts[groupIndex]+offset});
+            }
+            app.Calculate();var total=Convert.ToDecimal(s.Cells[days+2,6].Value2);
+            if(total!=job.All.Sum(x=>x.Amount))throw new InvalidDataException("原件金额与月度汇总不一致");
+            s.Activate();app.ActiveWindow.Zoom=65;s.Range["A1"].Select();book.SaveAs(Path.GetFullPath(job.Target),51);
+            book.Close(false);book=null;app.Quit();
+            double officeSeconds=watch.Elapsed.TotalSeconds;
+            WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target);
+            if(job.Patch)WorkbookPackage.PatchPreviews(job.Target,presentations,job.Assets);
+            return new{job.Kind,job.Target,count=job.All.Count,total,days,addedColumns,noteColumn,officeSeconds,totalSeconds=watch.Elapsed.TotalSeconds,placements=snapshots};
+        }
+        finally
+        {
+            if(book!=null){try{book.Close(false);}catch{}}
+            try{app.Quit();}catch{}Marshal.FinalReleaseComObject(instance);
+        }
+    }
+}

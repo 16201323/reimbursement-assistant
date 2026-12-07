@@ -1,0 +1,183 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Xml.Linq;
+
+internal static class WorkerOperations
+{
+    public static WorkerResult Run(WorkerRequest request) => request.Mode switch
+    {
+        "discover" => Discover(request),
+        "parse" => ParseFile(request),
+        "preview" => Render(request),
+        "history" => ReadHistory(request),
+        "export" => Export(request),
+        "test" => EngineChecks.Run(request),
+        "apply-update" => ApplyUpdate(request),
+        _ => throw new InvalidDataException("未知处理任务")
+    };
+    private static WorkerResult ParseFile(WorkerRequest request)
+    {
+        using var stream=File.OpenRead(request.File!);var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+        return new(Invoices:[Invoices.Parse(new(request.File!,request.Inputs?[0]??request.File!,hash))]);
+    }
+    private static WorkerResult ApplyUpdate(WorkerRequest r)
+    {
+        if(r.ParentProcessId<=0||string.IsNullOrEmpty(r.File)||string.IsNullOrEmpty(r.Target))throw new InvalidDataException("更新安装参数无效");
+        using(var payload=File.OpenRead(r.File))if(!Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).Equals(r.ExpectedHash,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("安装前包摘要已变化");
+        try{using var parent=System.Diagnostics.Process.GetProcessById(r.ParentProcessId);if(!parent.WaitForExit(60000))throw new TimeoutException("原程序未退出，更新已取消");}catch(ArgumentException){}
+        var target=Path.GetFullPath(r.Target);var backup=target+".previous";var next=target+".updating";
+        try
+        {
+            File.Copy(r.File,next,true);File.Move(target,backup,true);File.Move(next,target);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=true});
+        }
+        catch
+        {
+            if(File.Exists(backup))File.Copy(backup,target,true);
+            throw;
+        }
+        return new(Target:target);
+    }
+    private static WorkerResult Discover(WorkerRequest r)
+    {
+        var result = new List<DiscoveredFile>(); var errors = new List<ImportProblem>();
+        var queue = new Queue<(string Path,string Origin,string[] Sources,HashSet<string> Ancestors)>();
+        foreach (var path in r.Inputs ?? []) queue.Enqueue((Path.GetFullPath(path),Path.GetFileName(path),[],[]));
+        var visitedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (queue.TryDequeue(out var entry))
+        {
+            Program.Progress("扫描与解压",result.Count);
+            try
+            {
+                if (Directory.Exists(entry.Path))
+                {
+                    if (!visitedFolders.Add(entry.Path)) continue;
+                    foreach (var child in Directory.EnumerateFileSystemEntries(entry.Path).Order(StringComparer.Ordinal))
+                    {
+                        if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) { errors.Add(new(child,"跳过目录链接，避免循环",child)); continue; }
+                        queue.Enqueue((child,Path.Combine(entry.Origin,Path.GetFileName(child)),entry.Sources,entry.Ancestors));
+                    }
+                }
+                else if (Path.GetExtension(entry.Path).Equals(".pdf",StringComparison.OrdinalIgnoreCase)) result.Add(new(entry.Path,entry.Origin,entry.Sources));
+                else if (Path.GetExtension(entry.Path).Equals(".zip",StringComparison.OrdinalIgnoreCase))
+                {
+                    using var hashStream = File.OpenRead(entry.Path);
+                    var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(hashStream));
+                    if (entry.Ancestors.Contains(hash)) throw new InvalidDataException("嵌套 ZIP 循环");
+                    var ancestors = new HashSet<string>(entry.Ancestors) { hash };
+                    using var zip = ZipFile.OpenRead(entry.Path);
+                    foreach (var item in zip.Entries.Where(e => e.Name.Length > 0).OrderBy(e=>e.FullName,StringComparer.Ordinal))
+                    {
+                        try
+                        {
+                            var name = item.FullName.Replace('\\','/');
+                            if (name.StartsWith('/') || name.Split('/').Contains("..") || name.Contains(':')) throw new InvalidDataException("压缩条目路径越界");
+                            var dest = Path.Combine(r.WorkDirectory,Guid.NewGuid().ToString("N") + Path.GetExtension(name));
+                            using (var input=item.Open()) using (var output=File.Create(dest))
+                            {
+                                var buffer=new byte[131072];int read;long last=Environment.TickCount64;
+                                while ((read=input.Read(buffer))>0) { output.Write(buffer,0,read);if(Environment.TickCount64-last>1000){Program.Progress("正在解压",result.Count);last=Environment.TickCount64;} }
+                            }
+                            queue.Enqueue((dest,entry.Origin+" → "+name,[..entry.Sources,entry.Path],ancestors));
+                        }
+                        catch(Exception ex){errors.Add(new(entry.Origin+" → "+item.FullName,ex.Message,entry.Path));}
+                    }
+                }
+                else errors.Add(new(entry.Origin,"已跳过：仅支持 PDF 和 ZIP",entry.Path));
+            }
+            catch(Exception ex){errors.Add(new(entry.Origin,ex.Message,entry.Path));}
+        }
+        return new(Files:result,Errors:errors);
+    }
+    private static WorkerResult Render(WorkerRequest r)
+    {
+        var file=Path.Combine(r.WorkDirectory,"page-"+Guid.NewGuid().ToString("N")+".png");
+        Preview.Render(r.File!,file,r.Page-1);return new(PreviewPath:file);
+    }
+    private static WorkerResult Export(WorkerRequest r)
+    {
+        var all=r.Invoices ?? throw new InvalidDataException("没有导出发票");
+        if(all.Count==0 || all.Select(i=>i.Identity).Distinct().Count()!=all.Count)throw new InvalidDataException("没有发票或包含重复发票");
+        var assets=Path.Combine(r.WorkDirectory,"assets");Directory.CreateDirectory(assets);
+        for(int i=0;i<all.Count;i++){Program.Progress("生成附件预览",i,all.Count);Preview.Render(all[i].Path,Path.Combine(assets,all[i].Sha256+".png"));}
+        var kind=r.Office;
+        if(kind=="auto")kind=Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"CLSID\{00024500-0000-0000-C000-000000000046}\LocalServer32") is not null?"excel":"wps";
+        if(kind is not ("excel" or "wps"))throw new InvalidDataException("办公软件设置无效");
+        var job=new OfficeJob(kind,r.Source!,r.Target!,r.Month!,all,all.Select(i=>i.Identity).ToList(),assets,r.NewWorkbook);
+        Program.Progress("生成报销单",0,all.Count);Office.Export(job);
+        Program.Progress("回读核验",all.Count,all.Count);WorkbookVerifier.Check(job);
+        return new(Target:r.Target);
+    }
+    public static WorkerResult ReadHistory(WorkerRequest r)
+    {
+        var p=WorkbookPackage.Read(r.File!);var sheet=WorkbookPackage.SheetPart(p,"已开票");var cells=WorkbookPackage.Cells(p,sheet);var ns=WorkbookPackage.M;
+        if(!cells.GetValueOrDefault("A1","").Contains("时间") || !cells.GetValueOrDefault("B1","").Contains("住宿"))throw new InvalidDataException("历史报销单表头不匹配");
+        var totalRows=cells.Where(k=>k.Value=="总计"&&k.Key.StartsWith('A')).ToArray();
+        if(totalRows.Length!=1)throw new InvalidDataException("无法确定唯一总计行");
+        int totalRow=int.Parse(totalRows[0].Key[1..]);
+        DateTime DateAt(int row)
+        {
+            var raw=cells["A"+row];
+            return raw.Length==8&&DateTime.TryParseExact(raw,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var d)?d:DateTime.FromOADate(double.Parse(raw,CultureInfo.InvariantCulture));
+        }
+        var month=DateAt(2).ToString("yyyy-MM");int days=DateTime.DaysInMonth(DateAt(2).Year,DateAt(2).Month);
+        if(totalRow!=days+2 || Enumerable.Range(1,days).Any(day=>DateAt(day+1).ToString("yyyy-MM-dd")!=month+$"-{day:00}"))throw new InvalidDataException("历史日期区不连续或跨月");
+        var xml=WorkbookPackage.Xml(p[sheet]);var rels=WorkbookPackage.Xml(p[WorkbookPackage.RelPart(sheet)]).Root!.Elements().ToDictionary(e=>e.Attribute("Id")!.Value,e=>e.Attribute("Target")!.Value);
+        var invoices=new List<Invoice>();int index=0;
+        // OOXML 的 AlternateContent 可为同一 shapeId 同时保存 Choice/Fallback，不能当作两份附件。
+        foreach(var obj in xml.Descendants(ns+"oleObject").GroupBy(o=>(string?)o.Attribute("shapeId")??o.Attribute(WorkbookPackage.R+"id")!.Value).Select(g=>g.OrderByDescending(o=>o.Element(ns+"objectPr")!=null).First()))
+        {
+            Program.Progress("读取历史附件",index++);
+            var id=obj.Attribute(WorkbookPackage.R+"id")?.Value??throw new InvalidDataException("附件不是可回读的嵌入原件");
+            var part=new Uri(new Uri("https://xlsx.local/"+sheet),rels[id]).AbsolutePath.TrimStart('/');
+            if(!part.StartsWith("xl/embeddings/",StringComparison.Ordinal))throw new InvalidDataException("不支持外部附件");
+            var storageFile=Path.Combine(r.WorkDirectory,Guid.NewGuid()+".bin");File.WriteAllBytes(storageFile,p[part]);
+            var bytes=ReadOlePdf(storageFile);var path=Path.Combine(r.WorkDirectory,Guid.NewGuid()+".pdf");File.WriteAllBytes(path,bytes);
+            invoices.Add(Invoices.Parse(new(path,Path.GetFileName(r.File)+" → 附件 "+index,Invoices.Hash(bytes))));
+        }
+        if(invoices.Count==0)throw new InvalidDataException("历史报销单没有可读取的 PDF 原件；图片式报销表不能追加");
+        if(invoices.Select(i=>i.Identity).Distinct().Count()!=invoices.Count)throw new InvalidDataException("历史发票存在重复");
+        if(invoices.Any(i=>!i.Date.StartsWith(month+"-",StringComparison.Ordinal)))throw new InvalidDataException("历史附件归属日期不在报销月份");
+        string[] categories=["住宿费","车辆费","交通票据","其他费用"];
+        decimal AmountAt(string key)
+        {
+            var raw=cells.GetValueOrDefault(key,"");
+            if(raw.Length==0)return 0;
+            if(!decimal.TryParse(raw,NumberStyles.Float,CultureInfo.InvariantCulture,out var value))throw new InvalidDataException("历史金额无效："+key);
+            return value;
+        }
+        for(int day=1;day<=days;day++)for(int c=0;c<4;c++)
+        {
+            var amount=AmountAt(WorkbookPackage.Column(c+2)+(day+1));
+            if(Math.Abs(amount-invoices.Where(i=>i.Date==month+$"-{day:00}"&&i.Category==categories[c]).Sum(i=>i.Amount))>.00000001m)throw new InvalidDataException("历史每日金额与 PDF 不一致");
+        }
+        for(int day=1;day<=days;day++)
+            if(Math.Abs(AmountAt("F"+(day+1))-invoices.Where(i=>i.Date==month+$"-{day:00}").Sum(i=>i.Amount))>.00000001m)throw new InvalidDataException("历史每日小计与 PDF 不一致");
+        for(int c=0;c<4;c++)
+            if(Math.Abs(AmountAt(WorkbookPackage.Column(c+2)+totalRow)-invoices.Where(i=>i.Category==categories[c]).Sum(i=>i.Amount))>.00000001m)throw new InvalidDataException("历史月度分类合计与 PDF 不一致");
+        if(Math.Abs(AmountAt("F"+totalRow)-invoices.Sum(i=>i.Amount))>.00000001m)throw new InvalidDataException("历史总额与 PDF 不一致");
+        return new(Invoices:invoices,Month:month);
+    }
+    [DllImport("ole32.dll",CharSet=CharSet.Unicode,PreserveSig=false)]
+    private static extern void StgOpenStorage(string name,IntPtr priority,uint mode,IntPtr exclude,uint reserved,out IStorageRead storage);
+    internal static byte[] ReadOlePdf(string path)
+    {
+        StgOpenStorage(path,IntPtr.Zero,0x10,IntPtr.Zero,0,out var storage);IStream? stream=null;
+        try
+        {
+            storage.OpenStream("\u0001Ole10Native",IntPtr.Zero,0x10,0,out stream);stream.Stat(out var stat,1);
+            var data=new byte[checked((int)stat.cbSize)];stream.Read(data,data.Length,IntPtr.Zero);
+            // Package 原生流在负载之前保存 DWORD 字节数，必须同时匹配长度、PDF 头尾；不按最后一个 EOF 猜测边界。
+            var header=System.Text.Encoding.ASCII.GetBytes("%PDF-");int start=data.AsSpan().IndexOf(header);
+            if(start<4)throw new InvalidDataException("附件不是 PDF 文件包");
+            int length=System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start-4,4));
+            if(length<=0 || length>data.Length-start)throw new InvalidDataException("PDF 原件长度无效");
+            var payload=data.AsSpan(start,length);
+            if(payload.LastIndexOf(System.Text.Encoding.ASCII.GetBytes("%%EOF"))<Math.Max(0,length-1024))throw new InvalidDataException("PDF 原件尾部缺失");
+            return payload.ToArray();
+        }
+        finally{if(stream!=null)Marshal.ReleaseComObject(stream);Marshal.ReleaseComObject(storage);}
+    }
+}

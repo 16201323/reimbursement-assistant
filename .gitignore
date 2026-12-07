@@ -1,0 +1,17 @@
+**/bin/
+**/obj/
+artifacts/
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+*.pdb
+settings.json
+settings.local.json
+.env
+.env.*
+*.pfx
+*.p12
+*.key
+*.pem

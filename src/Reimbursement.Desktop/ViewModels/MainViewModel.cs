@@ -1,0 +1,169 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows.Data;
+using System.Windows.Input;
+using Reimbursement.Desktop.Infrastructure;
+using Reimbursement.Desktop.Models;
+
+namespace Reimbursement.Desktop.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    public ObservableCollection<InvoiceRow> Invoices { get; } = [];
+    public ICollectionView VisibleInvoices { get; }
+    public UpdateViewModel Update { get; }
+    public string[] Categories { get; } = ["全部", "住宿费", "车辆费", "交通票据", "其他费用"];
+    public string[] Scenarios { get; } = ["空列表", "处理中", "处理完成", "追加模式", "导出成功"];
+    public int[] Years { get; } = Enumerable.Range(DateTime.Today.Year - 5, 11).ToArray();
+    public int[] Months { get; } = Enumerable.Range(1, 12).ToArray();
+    public ObservableCollection<string> Companies { get; } = [];
+    private string _company = "诚纬公司（演示）";
+    public string Company { get => _company; set { if (CanChangeCompany && Set(ref _company, value)) { if (!IsDemo) Revalidate(); } } }
+    public bool CanChangeCompany => !IsBusy && !IsAppend && IsEmpty;
+    public string CompanyHint => CanChangeCompany ? "导入前可选择公司" : IsAppend ? "历史公司已锁定" : "已导入，公司锁定";
+    private int _year = DateTime.Today.Year, _month = DateTime.Today.Month;
+    public int Year { get => _year; set { if (CanChangeMonth && Set(ref _year, value)) { if(!IsDemo)Revalidate(); Refresh(); } } }
+    public int Month { get => _month; set { if (CanChangeMonth && Set(ref _month, value)) { if(!IsDemo)Revalidate(); Refresh(); } } }
+    private string _category = "全部";
+    public string Category { get => _category; set { if (Set(ref _category, value)) { VisibleInvoices.Refresh(); Notify(nameof(VisibleCountText)); } } }
+    private string _scenario = "处理完成";
+    public string Scenario { get => _scenario; set { if (Set(ref _scenario, value)) LoadScenario(value); } }
+    private InvoiceRow? _selected;
+    public InvoiceRow? SelectedInvoice { get => _selected; set { if (Set(ref _selected, value)) { _page = 1; _zoom = .75; Refresh(); if(!IsDemo)_ = LoadPreviewAsync(); } } }
+    public bool IsAppend { get; private set; }
+    public bool IsBusy { get; private set; }
+    private bool _cancelling, _exported;
+    private InvoiceRow? _retryingInvoice;
+    private int _retryTicks;
+    private int _elapsed, _progress;
+    private string _notice = "";
+    public string Notice { get => _notice; set { if (Set(ref _notice, value)) Notify(nameof(HasNotice)); } }
+    public bool HasNotice => !string.IsNullOrEmpty(Notice);
+    public bool IsEmpty => Invoices.Count == 0;
+    public bool HasInvoice => SelectedInvoice is not null;
+    public bool CanChangeMonth => !IsBusy && !IsAppend && (IsEmpty || Invoices.All(i => i.Status == "非本月"));
+    public string MonthHint => CanChangeMonth ? "导入前可选择报销月份" : IsAppend ? "月份来自历史报销单，始终锁定" : "已导入，月份锁定";
+    public int SelectedCount => Invoices.Count(i => !i.IsHistorical && i.IsIncluded);
+    public decimal SelectedAmount => Invoices.Where(i => !i.IsHistorical && i.IsIncluded).Sum(i => i.Amount);
+    public int HistoryCount => Invoices.Count(i => i.IsHistorical);
+    public decimal HistoryAmount => Invoices.Where(i => i.IsHistorical).Sum(i => i.Amount);
+    public decimal TotalAmount => HistoryAmount + SelectedAmount;
+    public int TotalCount => HistoryCount + SelectedCount;
+    public int ExcludedCount => Invoices.Count(i => !i.IsIncluded);
+    public int ProblemCount => Invoices.Count(i => !i.IsHistorical && !i.IsEligible);
+    public string VisibleCountText => $"显示 {VisibleInvoices.Cast<object>().Count()} / {Invoices.Count} 张";
+    public string TotalText => $"¥{TotalAmount:N2}";
+    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}" : $"已选 {SelectedCount} 张　·　未纳入 {ExcludedCount} 张";
+    public string TotalLabel => IsAppend ? $"合计导出 {TotalCount} 张" : "已选价税合计";
+    public bool CanExport => !IsBusy && TotalCount > 0;
+    public bool CanImport => !IsBusy;
+    public bool CanRemove => !IsBusy && SelectedInvoice is { IsHistorical: false };
+    public bool HasUnexportedContent => !_exported && !IsEmpty;
+    public bool CanInstallUpdate => Update.IsReady && !IsBusy && !IsPreviewBusy && !HasUnexportedContent;
+    public string InstallHint => !Update.IsReady ? "下载安装包并校验通过后才可安装。" : IsBusy ? "正在处理任务；更新已保留，处理结束后再安装。" : HasUnexportedContent ? "还有未导出的任务内容；请先导出或自行新建空任务，再主动安装。" : "可以安装，下一步将再次确认退出并更新。";
+    public string TaskStatus => !IsDemo ? RuntimeStatus : IsBusy ? _cancelling ? "正在停止处理并结算结果…" : $"正在识别 {_progress} / 24 张（演示）" : IsEmpty ? "等待导入发票" : _exported ? "导出演示完成 · 未生成实际文件" : $"处理完成 · {ProblemCount} 张需留意";
+    public double Progress => IsDemo ? _progress / 24d * 100 : RuntimeProgress;
+    public string ElapsedText => "已用时 " + TimeSpan.FromSeconds(_elapsed).ToString("mm':'ss");
+    private int _page = 1;
+    private double _zoom = .75;
+    public int Page { get => _page; set { if (Set(ref _page, Math.Clamp(value, 1, SelectedInvoice?.Pages ?? 1))) { Refresh(); if(!IsDemo)_=LoadPreviewAsync(); } } }
+    public double Zoom { get => _zoom; set { if (Set(ref _zoom, Math.Clamp(value, .02, 2.5))) { Notify(nameof(ZoomText)); } } }
+    public string ZoomText => $"{Zoom:P0}";
+    public string PageText => $"{Page} / {SelectedInvoice?.Pages ?? 1}";
+    public string ModeTitle => "报销单代填工具";
+    public RelayCommand NewCommand { get; }
+    public RelayCommand ImportCommand { get; }
+    public RelayCommand AppendCommand { get; }
+    public RelayCommand SelectAllCommand { get; }
+    public RelayCommand ClearCommand { get; }
+    public RelayCommand RemoveCommand { get; }
+    public RelayCommand RetryCommand { get; }
+    public RelayCommand CancelCommand { get; }
+    public RelayCommand ExportCommand { get; }
+    public RelayCommand ExplainCommand { get; }
+    public RelayCommand ZoomInCommand { get; }
+    public RelayCommand ZoomOutCommand { get; }
+    public RelayCommand PreviousPageCommand { get; }
+    public RelayCommand NextPageCommand { get; }
+    public MainViewModel(bool demo = false)
+    {
+        IsDemo = demo; Update = new UpdateViewModel(demo);
+        VisibleInvoices = CollectionViewSource.GetDefaultView(Invoices);
+        VisibleInvoices.Filter = item => item is InvoiceRow row && (Category == "全部" || row.Category == Category);
+        NewCommand = new(_ => RequestNew(), _ => !IsBusy);
+        ImportCommand = new(p => { if(!IsDemo){ImportRequested?.Invoke(p as string);return;} LoadScenario("处理中"); Notice = "导入演示已启动，没有读取任何实际文件。"; }, _ => !IsBusy);
+        AppendCommand = new(_ => { if(IsDemo)LoadScenario("追加模式");else AppendRequested?.Invoke(); }, _ => !IsBusy);
+        SelectAllCommand = new(_ => SelectAll(), _ => !IsBusy && !IsEmpty);
+        ClearCommand = new(_ => ClearSelection(), _ => !IsBusy && !IsEmpty);
+        RemoveCommand = new(p => { var row=p as InvoiceRow??SelectedInvoice; if(row!=null)RemoveConfirmationRequested?.Invoke(row); }, p => !IsBusy && (p as InvoiceRow??SelectedInvoice) is { IsHistorical:false } row && Invoices.Contains(row));
+        RetryCommand = new(p => { if(IsDemo)RetryInvoice(p as InvoiceRow ?? SelectedInvoice);else _=RetryRealAsync(p as InvoiceRow ?? SelectedInvoice); }, p => !IsBusy && (p as InvoiceRow ?? SelectedInvoice) is { CanRetry: true });
+        CancelCommand = new(_ => CancelProcessing(), _ => IsBusy && !_cancelling);
+        ExportCommand = new(_ => { if(IsDemo)ExportDemo();else ExportRequested?.Invoke(); }, _ => CanExport);
+        ExplainCommand = new(p => Notice = $"演示：{p ?? "查看文件"}。未访问实际文件或目录。");
+        ZoomInCommand = new(_ => Zoom += .1, _ => HasInvoice);
+        ZoomOutCommand = new(_ => Zoom -= .1, _ => HasInvoice);
+        PreviousPageCommand = new(_ => Page--, _ => HasInvoice && Page > 1);
+        NextPageCommand = new(_ => Page++, _ => HasInvoice && Page < SelectedInvoice!.Pages);
+        Update.PropertyChanged += (_, _) => { Notify(nameof(CanInstallUpdate)); Notify(nameof(InstallHint)); };
+        if(IsDemo){Companies.Add("诚纬公司（演示）");Companies.Add("另一家公司（演示）");LoadScenario("处理完成");}else InitializeReal();
+    }
+    public event Action? NewTaskConfirmationRequested;
+    private void RequestNew() { if (HasUnexportedContent) NewTaskConfirmationRequested?.Invoke(); else NewTask(); }
+    public void NewTask() { if(IsDemo)LoadScenario("空列表");else ResetReal(); }
+    private void Refresh() { Notify(string.Empty); CommandManager.InvalidateRequerySuggested(); }
+    public void LoadScenario(string scenario)
+    {
+        foreach (var row in Invoices) row.PropertyChanged -= RowChanged;
+        Invoices.Clear(); _selected = null; _scenario = scenario; _category = "全部";
+        IsAppend = scenario == "追加模式"; IsBusy = scenario == "处理中"; _cancelling = false; _retryingInvoice = null; _exported = scenario == "导出成功";
+        _elapsed = IsBusy ? 12 : 0; _progress = IsBusy ? 16 : 24;
+        if (scenario != "空列表") foreach (var row in DemoData.Create(Year, Month, IsAppend)) { row.PropertyChanged += RowChanged; Invoices.Add(row); }
+        _selected = Invoices.FirstOrDefault(); _page = 1; _zoom = .75;
+        Notice = _exported ? "演示导出成功：原型未生成 xlsx，也未调用 Excel / WPS。" : "";
+        VisibleInvoices.Refresh(); Refresh();
+    }
+    private void RowChanged(object? sender, PropertyChangedEventArgs e) { if (e.PropertyName == nameof(InvoiceRow.IsIncluded)) { _exported = false; Refresh(); } }
+    public void SelectAll() { foreach (var row in Invoices) row.IsIncluded = true; Refresh(); }
+    public void ClearSelection() { foreach (var row in Invoices) row.IsIncluded = false; Refresh(); }
+    public event Action<InvoiceRow>? RemoveConfirmationRequested;
+    public void RemoveInvoice(InvoiceRow row) { if(!IsBusy&&!row.IsHistorical&&Invoices.Contains(row)){SelectedInvoice=row;RemoveSelected();} }
+    public void RemoveSelected()
+    {
+        if (!CanRemove || SelectedInvoice is not { } row) return;
+        var index = Invoices.IndexOf(row); row.PropertyChanged -= RowChanged; Invoices.Remove(row);
+        SelectedInvoice = Invoices.Count == 0 ? null : Invoices[Math.Min(index, Invoices.Count - 1)];
+        _exported = false; Notice = "已从演示任务移除，没有删除任何原文件。"; Refresh();
+        if(!IsDemo){PruneLedger();Notice="已从本任务移除，原文件保留。";Refresh();}
+    }
+    public void CancelProcessing() { if (IsBusy) { _cancelling = true; if(!IsDemo)RuntimeStatus="正在停止处理并结算结果…";_operation?.Cancel(); Refresh(); } }
+    private void RetryInvoice(InvoiceRow? row)
+    {
+        if (IsBusy || row?.CanRetry != true) return;
+        _retryingInvoice = row; _retryTicks = 0; row.SetRetrying(true);
+        IsBusy = true; _elapsed = 0; _progress = 0;
+        Notice = "仅重新识别这一张；其他票据与勾选保持不变（当前仍为演示适配器）。";
+        Refresh();
+    }
+    public void Tick()
+    {
+        if(!IsDemo){if(IsBusy){_elapsed++;Refresh();}return;}
+        Update.Tick();
+        if (!IsBusy) return;
+        _elapsed++;
+        if (_retryingInvoice is { } retry)
+        {
+            if (_cancelling || ++_retryTicks >= 2)
+            {
+                retry.SetRetrying(false); _retryingInvoice = null; IsBusy = false; _cancelling = false;
+                Notice = "本轮只验证重识别交互，真实解析引擎尚未接入，未将失败票伪报为识别成功。";
+            }
+            Refresh(); return;
+        }
+        if (_cancelling) { IsBusy = false; _cancelling = false; Notice = "已取消演示处理并完成结算，保留已完成的演示票据。"; }
+        else if (++_progress >= 24) { IsBusy = false; Notice = "演示识别完成；4 张异常票保留禁选，不影响其他可用票。"; }
+        Refresh();
+    }
+    public void ExportDemo() { if (!CanExport) return; _exported = true; Notice = $"演示导出成功：{TotalCount} 张，合计 {TotalText}。未写入实际文件。"; Refresh(); }
+}
+
+
