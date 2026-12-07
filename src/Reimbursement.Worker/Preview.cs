@@ -28,9 +28,7 @@ internal static class Preview
     [DllImport("gdi32.dll")]static extern int SetStretchBltMode(IntPtr dc,int mode);
     static Preview()
     {
-        NativeLibrary.SetDllImportResolver(typeof(Preview).Assembly,(name,assembly,path)=>
-            name=="pdfium"?(File.Exists(Path.Combine(AppContext.BaseDirectory,"pdfium.dll"))?NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"pdfium.dll")):NativeLibrary.Load("pdfium",assembly,path)):IntPtr.Zero);
-        FPDF_InitLibrary();
+        RecognitionPdfium.EnsureInitialized();
     }
     public static void Render(string pdf,string png,int pageIndex = 0)
     {

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 
 namespace Reimbursement.Desktop.Services;
 
@@ -25,12 +26,20 @@ public static class LocalFiles
     public static string Template()
     {
         var path=Path.Combine(SettingsStore.Root,"Templates","默认报销模板.xlsx");
-        if(!File.Exists(path))
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // 内置模板以嵌入资源方式随 EXE 发布；缓存到本地供 COM 打开。
+        // 仅当缓存缺失或其 SHA256 与嵌入资源不一致时才（重新）写入，
+        // 这样程序更新内置模板后会自动覆盖旧缓存，避免旧版粉色模板滞留导致导出底色错误。
+        using var resource=typeof(LocalFiles).Assembly.GetManifestResourceStream("DefaultTemplate.xlsx")??throw new FileNotFoundException("内置报销模板缺失");
+        using var ms=new MemoryStream();resource.CopyTo(ms);var embedded=ms.ToArray();
+        bool needWrite=true;
+        if(File.Exists(path))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using var resource=typeof(LocalFiles).Assembly.GetManifestResourceStream("DefaultTemplate.xlsx")??throw new FileNotFoundException("内置报销模板缺失");
-            using var output=new FileStream(path,FileMode.CreateNew);resource.CopyTo(output);
+            var fileHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+            var resHash=Convert.ToHexString(SHA256.HashData(embedded));
+            needWrite=!string.Equals(fileHash,resHash,StringComparison.OrdinalIgnoreCase);
         }
+        if(needWrite)File.WriteAllBytes(path,embedded);
         return path;
     }
     public static void Open(string? path,bool folder=false)

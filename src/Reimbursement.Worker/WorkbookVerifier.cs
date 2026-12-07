@@ -4,12 +4,19 @@ using System.Text.Json;
 
 internal static class WorkbookVerifier
 {
-    static bool MoneyEquals(decimal actual,decimal expected)=>decimal.Round(actual,2,MidpointRounding.AwayFromZero)==expected&&Math.Abs(actual-expected)<0.00000001m;
+    // 金额判等统一调用 BusinessRules.MoneyEquals：按分四舍五入（AwayFromZero）后精确比较，替代原本地 epsilon 容差实现
     public static object Check(OfficeJob job)
     {
         var found=WorkbookPackage.ExtractKnown(job.Target,job.All,Path.Combine(job.Assets,"提取校验"));
         SelfTests.Assert(found.Count==job.All.Count&&found.Select(x=>x.Sha256).Order().SequenceEqual(job.All.Select(x=>x.Sha256).Order()),"全部原 PDF 字节与数量一致");
         var p=WorkbookPackage.Read(job.Target);var sheet=WorkbookPackage.SheetPart(p,"已开票");var cells=WorkbookPackage.Cells(p,sheet);
+        var noteColumn = cells.Single(x => System.Text.RegularExpressions.Regex.IsMatch(x.Key, @"^[A-Z]+1$") && x.Value == "备注").Key[..^1];
+        foreach (var corrected in job.All.Where(i => i.Correction != null))
+            SelfTests.Assert(cells.GetValueOrDefault(noteColumn + (DateTime.Parse(corrected.Date).Day + 1), "").Replace("人工修改[", "人工纠正[").Contains("人工纠正[" + corrected.Number + "]：" + corrected.Correction!.Edit.Reason), "人工纠正原因写入对应日期备注");
+        var correctionRecords = RecognitionWorkbookCorrections.Read(p);
+        SelfTests.Assert(correctionRecords.Count == job.All.Count(i => i.Correction != null), "人工纠正记录数量保留");
+        foreach (var invoice in job.All.Where(i => i.Correction != null))
+            SelfTests.Assert(correctionRecords.TryGetValue(invoice.Sha256, out var audit) && JsonSerializer.Serialize(audit) == JsonSerializer.Serialize(invoice.Correction), "人工纠正原值、改值和原因完整保留");
         var xml=WorkbookPackage.Xml(p[sheet]);var ns=WorkbookPackage.M;int days=DateTime.DaysInMonth(int.Parse(job.Month[..4]),int.Parse(job.Month[5..]));
         SelfTests.Assert(cells["A1"].Contains("时间")&&cells["B1"].Contains("住宿"),"正式模板表头");
         SelfTests.Assert(cells["A"+(days+2)]=="总计","总计行位置");
@@ -24,17 +31,17 @@ internal static class WorkbookVerifier
             {
                 var key=WorkbookPackage.Column(i+2)+(day+1);decimal actual=string.IsNullOrEmpty(cells.GetValueOrDefault(key))?0:decimal.Parse(cells[key],CultureInfo.InvariantCulture);
                 var expected=job.All.Where(x=>x.Date==date.ToString("yyyy-MM-dd")&&x.Category==cats[i]).Sum(x=>x.Amount);
-                SelfTests.Assert(MoneyEquals(actual,expected),"每日分类金额: "+key);sum+=expected;
+                SelfTests.Assert(BusinessRules.MoneyEquals(actual,expected),"每日分类金额: "+key);sum+=expected;
             }
             var f="F"+(day+1);SelfTests.Assert(WorkbookPackage.FormulaAt(cellXml,f)==$"SUM(B{day+1}:E{day+1})","每日小计公式");
-            SelfTests.Assert(MoneyEquals(decimal.Parse(cells[f],CultureInfo.InvariantCulture),sum),"每日小计缓存");
+            SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells[f],CultureInfo.InvariantCulture),sum),"每日小计缓存");
         }
         for(int col=2;col<=6;col++)
         {
             var letter=WorkbookPackage.Column(col);var key=letter+(days+2);
             SelfTests.Assert(WorkbookPackage.FormulaAt(cellXml,key)==$"SUM({letter}2:{letter}{days+1})","总计 SUM 公式: "+key);
             var expected=col==6?job.All.Sum(x=>x.Amount):job.All.Where(x=>x.Category==cats[col-2]).Sum(x=>x.Amount);
-            SelfTests.Assert(MoneyEquals(decimal.Parse(cells[key],CultureInfo.InvariantCulture),expected),"月度分类合计: "+key);
+            SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells[key],CultureInfo.InvariantCulture),expected),"月度分类合计: "+key);
         }
         var sourceFingerprint=WorkbookPackage.OtherSheetFingerprint(job.Source);var finalFingerprint=WorkbookPackage.OtherSheetFingerprint(job.Target);
         SelfTests.Assert(sourceFingerprint==finalFingerprint,"未开票页内容/公式/样式索引/合并/尺寸保留");

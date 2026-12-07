@@ -14,6 +14,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private GridLength _lastListWidth = new(1.8, GridUnitType.Star), _lastPreviewWidth = new(1, GridUnitType.Star);
     private Views.UpdateWindow? _updateWindow;
     private bool _allowClose;
+    private bool _correctionSwitchDialogOpen;
     public MainWindow()
     {
         InitializeComponent(); DataContext = Model;
@@ -28,6 +29,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             if(Views.AppDialog.Show(this,$"确定从本任务移除“{row.FileName}”？\n原始文件不会删除。","移除发票",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK)Model.RemoveInvoice(row);
         };
+        Model.CorrectionSwitchBlocked += () =>
+        {
+            if (_correctionSwitchDialogOpen) return;
+            _correctionSwitchDialogOpen = true;
+            try { Views.AppDialog.Show(this, "请先保存当前纠正，或点击“取消纠正”，再切换发票预览。", "请先完成纠正", MessageBoxButton.OK, MessageBoxImage.Information); }
+            finally { _correctionSwitchDialogOpen = false; Dispatcher.BeginInvoke(new Action(() => InvoiceGrid.SelectedItem = Model.SelectedInvoice)); }
+        };
         Model.ImportRequested += ImportRequested;
         Model.AppendRequested += AppendRequested;
         Model.ExportRequested += ExportRequested;
@@ -40,7 +48,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             if(_allowClose||Model.IsDemo)return;
             e.Cancel=true;
-            if((Model.HasUnexportedContent||Model.IsBusy)&&Views.AppDialog.Show(this,"当前有未导出的内容或正在进行的任务。关闭将结束当前任务，原文件不会删除。是否继续？","关闭报销单批量代填助手",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
+            if((Model.HasUnexportedContent||Model.IsBusy)&&Views.AppDialog.Show(this,"关闭将丢失进度，结束当前任务，是否继续？","关闭报销单批量代填助手",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
             await Model.ShutdownAsync();_allowClose=true;_=Dispatcher.BeginInvoke(new Action(Close));
         };
     }

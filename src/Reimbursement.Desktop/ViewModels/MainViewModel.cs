@@ -19,7 +19,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<string> Companies { get; } = [];
     private string _company = "诚纬公司（演示）";
     public string Company { get => _company; set { if (CanChangeCompany && Set(ref _company, value)) { if (!IsDemo) Revalidate(); } } }
-    public bool CanChangeCompany => !_taskLocked && !IsBusy && !IsAppend && IsEmpty;
+    public bool CanChangeCompany => !_taskLocked && !IsBusy && !IsCorrecting && !IsAppend && IsEmpty;
     public string CompanyHint => CanChangeCompany ? "导入前可选择公司" : IsAppend ? "历史公司已锁定" : "已导入，公司锁定";
     private int _year = DateTime.Today.Year, _month = DateTime.Today.Month;
     public int Year { get => _year; set { if (CanChangeMonth && Set(ref _year, value)) { if(!IsDemo)Revalidate(); Refresh(); } } }
@@ -29,7 +29,7 @@ public sealed partial class MainViewModel : ObservableObject
     private string _scenario = "处理完成";
     public string Scenario { get => _scenario; set { if (Set(ref _scenario, value)) LoadScenario(value); } }
     private InvoiceRow? _selected;
-    public InvoiceRow? SelectedInvoice { get => _selected; set { if (Set(ref _selected, value)) { _page = 1; _zoom = .75; Refresh(); if(!IsDemo)_ = LoadPreviewAsync(); } } }
+    public InvoiceRow? SelectedInvoice { get => _selected; set { if (IsCorrecting && value?.RowId != _editingInvoice?.RowId) { if (value != null) BlockCorrectionSwitch(); else Notify(nameof(SelectedInvoice)); return; } if (Set(ref _selected, value)) { _page = 1; _zoom = .75; Refresh(); if(!IsDemo)_ = LoadPreviewAsync(); } } }
     public bool IsAppend { get; private set; }
     public bool IsBusy { get; private set; }
     private bool _cancelling, _exported;
@@ -41,7 +41,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasNotice => !string.IsNullOrEmpty(Notice);
     public bool IsEmpty => Invoices.Count == 0;
     public bool HasInvoice => SelectedInvoice is not null;
-    public bool CanChangeMonth => !_taskLocked && !IsBusy && !IsAppend && (IsEmpty || Invoices.All(i => i.Status == "非本月"));
+    public bool CanChangeMonth => !_taskLocked && !IsBusy && !IsCorrecting && !IsAppend && (IsEmpty || Invoices.All(i => i.Status == "非本月"));
     public string MonthHint => CanChangeMonth ? "导入前可选择报销月份" : IsAppend ? "月份来自历史报销单，始终锁定" : "已导入，月份锁定";
     public int SelectedCount => Invoices.Count(i => !i.IsHistorical && i.IsIncluded);
     public decimal SelectedAmount => Invoices.Where(i => !i.IsHistorical && i.IsIncluded).Sum(i => i.Amount);
@@ -54,7 +54,7 @@ public sealed partial class MainViewModel : ObservableObject
     public int ProblemCount => Invoices.Count(i => !i.IsHistorical && !i.IsEligible);
     public string VisibleCountText => $"显示 {VisibleInvoices.Cast<object>().Count()} / {Invoices.Count} 张";
     public string TotalText => $"¥{TotalAmount:N2}";
-    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可纳入 {EligibleCount} 张　 未纳入 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可纳入 {EligibleCount} 张　·　未纳入 {ExcludedCount} 张";
+    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可报销 {EligibleCount} 张　 未纳入 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未纳入 {ExcludedCount} 张";
     public string TotalLabel => IsAppend ? $"合计导出 {TotalCount} 张" : "已选价税合计";
     private bool _taskLocked;
     public void LockTask() { _taskLocked=true; Refresh(); }
@@ -63,11 +63,11 @@ public sealed partial class MainViewModel : ObservableObject
     public string TaskModeText => IsAppend ? "继续整理" : "新建报销单";
     public string HistoryPath => _historyFile;
     public bool HasHistoryPath => IsAppend && !string.IsNullOrEmpty(_historyFile);
-    public bool CanNavigateAway => !IsBusy && !IsPreviewBusy && !Update.IsDownloading;
+    public bool CanNavigateAway => !IsBusy && !IsCorrecting && !IsPreviewBusy && !Update.IsDownloading;
     public string NavigationHint => IsBusy ? "正在处理任务，请等待完成，或取消处理并等待结算后再操作。" : IsPreviewBusy ? "正在加载PDF预览，请稍候。" : Update.IsDownloading ? "正在下载更新，请等待完成或取消下载后再操作。" : HasUnexportedContent ? "当前有未导出的内容，操作前将确认是否放弃。" : "返回启动页重新选择公司、年月或历史报销单。";
-    public bool CanExport => !IsBusy && TotalCount > 0;
-    public bool CanImport => !IsBusy;
-    public bool CanRemove => !IsBusy && SelectedInvoice is { IsHistorical: false };
+    public bool CanExport => !IsBusy && !IsCorrecting && TotalCount > 0;
+    public bool CanImport => !IsBusy && !IsCorrecting;
+    public bool CanRemove => !IsBusy && !IsCorrecting && SelectedInvoice is { IsHistorical: false };
     public bool HasUnexportedContent => !_exported && !IsEmpty;
     public bool CanInstallUpdate => Update.IsReady && !IsBusy && !IsPreviewBusy && !HasUnexportedContent;
     public string InstallHint => !Update.IsReady ? "下载安装包并校验通过后才可安装。" : IsBusy ? "正在处理任务；更新已保留，处理结束后再安装。" : HasUnexportedContent ? "还有未导出的任务内容；请先导出当前任务，或移除未导出的票据，再主动安装。" : "可以安装，下一步将再次确认退出并更新。";
@@ -100,13 +100,13 @@ public sealed partial class MainViewModel : ObservableObject
         IsDemo = demo; Update = new UpdateViewModel(demo);
         VisibleInvoices = CollectionViewSource.GetDefaultView(Invoices);
         VisibleInvoices.Filter = item => item is InvoiceRow row && (Category == "全部" || row.Category == Category);
-        NewCommand = new(_ => RequestNew(), _ => !IsBusy);
-        ImportCommand = new(p => { if(!IsDemo){ImportRequested?.Invoke(p as string);return;} LoadScenario("处理中"); Notice = "导入演示已启动，没有读取任何实际文件。"; }, _ => !IsBusy);
-        AppendCommand = new(_ => { if(IsDemo)LoadScenario("追加模式");else AppendRequested?.Invoke(); }, _ => !IsBusy);
+        NewCommand = new(_ => RequestNew(), _ => !IsBusy && !IsCorrecting);
+        ImportCommand = new(p => { if(!IsDemo){ImportRequested?.Invoke(p as string);return;} LoadScenario("处理中"); Notice = "导入演示已启动，没有读取任何实际文件。"; }, _ => CanImport);
+        AppendCommand = new(_ => { if(IsDemo)LoadScenario("追加模式");else AppendRequested?.Invoke(); }, _ => !IsBusy && !IsCorrecting);
         SelectAllCommand = new(_ => SelectAll(), _ => !IsBusy && !IsEmpty);
         ClearCommand = new(_ => ClearSelection(), _ => !IsBusy && !IsEmpty);
-        RemoveCommand = new(p => { var row=p as InvoiceRow??SelectedInvoice; if(row!=null)RemoveConfirmationRequested?.Invoke(row); }, p => !IsBusy && (p as InvoiceRow??SelectedInvoice) is { IsHistorical:false } row && Invoices.Contains(row));
-        RetryCommand = new(p => { if(IsDemo)RetryInvoice(p as InvoiceRow ?? SelectedInvoice);else _=RetryRealAsync(p as InvoiceRow ?? SelectedInvoice); }, p => !IsBusy && (p as InvoiceRow ?? SelectedInvoice) is { CanRetry: true });
+        RemoveCommand = new(p => { var row=p as InvoiceRow??SelectedInvoice; if(row!=null)RemoveConfirmationRequested?.Invoke(row); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow??SelectedInvoice) is { IsHistorical:false } row && Invoices.Contains(row));
+        RetryCommand = new(p => { if(IsDemo)RetryInvoice(p as InvoiceRow ?? SelectedInvoice);else _=RetryRealAsync(p as InvoiceRow ?? SelectedInvoice); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow ?? SelectedInvoice) is { CanRetry: true });
         CancelCommand = new(_ => CancelProcessing(), _ => IsBusy && !_cancelling);
         ExportCommand = new(_ => { if(IsDemo)ExportDemo();else ExportRequested?.Invoke(); }, _ => CanExport);
         ExplainCommand = new(p => Notice = $"演示：{p ?? "查看文件"}。未访问实际文件或目录。");
@@ -118,7 +118,7 @@ public sealed partial class MainViewModel : ObservableObject
         if(IsDemo){Companies.Add("诚纬公司（演示）");Companies.Add("另一家公司（演示）");LoadScenario("处理完成");}else InitializeReal();
     }
     public event Action? NewTaskConfirmationRequested;
-    private void RequestNew() { if (HasUnexportedContent) NewTaskConfirmationRequested?.Invoke(); else NewTask(); }
+    private void RequestNew() { if (IsCorrecting) { Notice = "请先保存或取消人工纠正。"; return; } if (HasUnexportedContent) NewTaskConfirmationRequested?.Invoke(); else NewTask(); }
     public void NewTask() { _taskLocked=false; if(IsDemo)LoadScenario("空列表");else ResetReal(); }
     private void Refresh() { Notify(string.Empty); CommandManager.InvalidateRequerySuggested(); }
     public void LoadScenario(string scenario)

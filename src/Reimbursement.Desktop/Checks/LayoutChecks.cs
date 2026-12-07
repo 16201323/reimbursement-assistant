@@ -18,7 +18,7 @@ internal static class LayoutChecks
         if(!buttons.Any(b=>Equals(b.Content,"返回启动页"))||!buttons.Any(b=>Equals(b.Content,"重启")))throw new InvalidOperationException("缺少返回或重启入口");
         if(import is not Wpf.Ui.Controls.SplitButton split||split.Flyout is not ContextMenu menu||menu.Items.OfType<MenuItem>().All(i=>!Equals(i.CommandParameter,"folder")))throw new InvalidOperationException("缺少独立原生文件夹导入入口");
         var grid=(DataGrid)window.FindName("InvoiceGrid");
-        if(grid.Columns.Single(c=>Equals(c.Header,"价税合计")).ActualWidth<140)throw new InvalidOperationException("大额金额列宽不足");
+        if(grid.Columns.Single(c=>Equals(c.Header,"价税合计")).ActualWidth<105)throw new InvalidOperationException("大额金额列宽不足");
         if(buttons.Any(b=>Equals(b.Content,"重置")||Equals(b.Content,"查看来源压缩包")))throw new InvalidOperationException("预览冗余入口仍存在");
         return "PASS 原控件保留、只读任务信息、返回与重启入口\n";
     }

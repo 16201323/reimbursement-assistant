@@ -17,6 +17,14 @@ public partial class App : Application
             ShutdownMode=ShutdownMode.OnLastWindowClose;
         }
         Services.LocalFiles.CleanupAbandonedTasks();
+        if (e.Args.Length == 3 && e.Args[0] == "--correction-test")
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Directory.CreateDirectory(e.Args[2]);
+            try { File.WriteAllText(Path.Combine(e.Args[2], "ui-checks.txt"), await Checks.CorrectionChecks.RunAsync(e.Args[1], e.Args[2])); Shutdown(0); }
+            catch (Exception ex) { File.WriteAllText(Path.Combine(e.Args[2], "ui-checks.txt"), ex.ToString()); Shutdown(1); }
+            return;
+        }
         if(e.Args.Contains("--state-only"))
         {
             ShutdownMode=ShutdownMode.OnExplicitShutdown;

@@ -3,29 +3,58 @@ using System.Text.RegularExpressions;
 
 public record Invoice(string Path, string Origin, string Sha256, string Number, string IssueDate,
     string Date, string DateSource, string Category, decimal Amount, string Buyer, int Pages, string Text,
-    string TaxNumber = "", string Code = "", string[]? SourceFiles = null)
+    string TaxNumber = "", string Code = "", string[]? SourceFiles = null, InvoiceRecognitionInfo? Recognition = null, InvoiceCorrectionAudit? Correction = null)
 {
     public string Identity => string.IsNullOrEmpty(Code) ? Number : Code + "_" + Number;
 }
+public record InvoiceItem(string Name, decimal Amount, decimal? TaxAmount, string TaxTreatment,
+    int Page, double Left, double Bottom, double Right, double Top);
+public record InvoiceRecognitionInfo(string Kind, string Subtype, string RuleVersion, string TextEngine, InvoiceItem[] Items);
+public record InvoiceValues(string Number, string Code, string IssueDate, string Date, string Category, decimal Amount, string Buyer, string TaxNumber, string Subtype)
+{
+    public static InvoiceValues From(Invoice value) => new(value.Number, value.Code, value.IssueDate, value.Date, value.Category, value.Amount, value.Buyer, value.TaxNumber, value.Recognition?.Subtype ?? "");
+}
+public record InvoiceManualEdit(InvoiceValues Values, string Reason);
+public record InvoiceCorrectionRevision(InvoiceManualEdit Edit, string AppliedUtc);
+public record InvoiceCorrectionAudit(int Version, string PdfSha256, InvoiceValues? AutomaticValues, string? AutomaticError, InvoiceManualEdit Edit, string AppliedUtc, InvoiceCorrectionRevision[]? Revisions = null);
+public record InvoiceDraft(InvoiceValues Values, string Explanation, string PdfSha256);
 public record CompanyProfile(string Name, string TaxNumber, string Address = "", string Account = "", string Bank = "");
 public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs = null, string? File = null,
     int Page = 1, string? Source = null, string? Target = null, string? Month = null,
     string Office = "auto", List<Invoice>? Invoices = null, bool NewWorkbook = true,
-    int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null);
+    int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null, InvoiceManualEdit? ManualEdit = null, InvoiceCorrectionAudit? PreviousCorrection = null);
 public record ImportProblem(string Origin, string Message, string? Path = null);
 public record DiscoveredFile(string Path, string Origin, string[] Sources);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
-    string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null);
+    string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null, InvoiceDraft? Draft = null);
+public static class ConsumptionTypes
+{
+    public static string Canonical(string subtype) => subtype switch { "酒类购货" => "其他商品或服务", "铁路乘车" => "铁路", _ => subtype };
+    public static readonly IReadOnlyDictionary<string,string> Categories = new Dictionary<string,string>
+    {
+        ["住宿"]="住宿费",["加油"]="车辆费",["停车"]="车辆费",["道路通行"]="车辆费",
+        ["铁路"]="交通票据",["打车"]="交通票据",["旅客运输（工具未细分）"]="交通票据",
+        ["航空乘机"]="交通票据",["长途客运"]="交通票据",["市内公共交通"]="交通票据",
+        ["餐饮"]="其他费用",["办公用品"]="其他费用",["通讯"]="其他费用",["会议"]="其他费用",["其他商品或服务"]="其他费用",["混合消费"]="其他费用"
+    };
+}
 public static class BusinessRules
 {
     public static string Normalize(string text) => Regex.Replace(text.Normalize(System.Text.NormalizationForm.FormKC), @"\s+", "");
+    // 金融口径金额判等：双方先按分四舍五入（MidpointRounding.AwayFromZero，财务惯例半分进位），再精确比较。
+    // 消除 double→decimal 转换与累加产生的微小尾差；相差一分及以上必然判不等，不用容差 epsilon。
+    public static bool MoneyEquals(decimal actual, decimal expected)
+        => decimal.Round(actual, 2, MidpointRounding.AwayFromZero) == decimal.Round(expected, 2, MidpointRounding.AwayFromZero);
     public static string Validate(Invoice invoice, CompanyProfile company, string month)
     {
-        if (invoice.Amount <= 0) return "金额异常";
+        if (string.IsNullOrWhiteSpace(invoice.Buyer) || string.IsNullOrWhiteSpace(invoice.TaxNumber)
+            || !Regex.IsMatch(Normalize(invoice.TaxNumber), @"^(?:[A-Z0-9]{15}|[A-Z0-9]{18}|[A-Z0-9]{20})$", RegexOptions.IgnoreCase)) return "识别失败";
+        // 金额必须为正且精确到分；超过两位小数（如 1.005 元）视为异常，禁止进入报销汇总与导出
+        if (invoice.Amount <= 0 || decimal.Round(invoice.Amount, 2, MidpointRounding.AwayFromZero) != invoice.Amount) return "金额异常";
         if (Normalize(invoice.Buyer) != Normalize(company.Name)) return "抬头不符";
-        if (invoice.TaxNumber.Length > 0 && !Normalize(invoice.TaxNumber).Equals(Normalize(company.TaxNumber), StringComparison.OrdinalIgnoreCase)) return "税号不符";
+        if (!Normalize(invoice.TaxNumber).Equals(Normalize(company.TaxNumber), StringComparison.OrdinalIgnoreCase)) return "税号不符";
         if (!invoice.Date.StartsWith(month + "-", StringComparison.Ordinal)) return "非本月";
-        return "可纳入";
+        return "可报销";
     }
 }
 public sealed class AppSettings

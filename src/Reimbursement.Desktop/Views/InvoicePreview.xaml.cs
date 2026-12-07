@@ -10,7 +10,7 @@ public partial class InvoicePreview : UserControl
 {
     private Point? _dragPoint;
     private double _horizontal, _vertical;
-    private bool _fitMode=true, _fitPending, _applyingFit;
+    private bool _fitMode=true, _fitPending, _applyingFit, _editingVisible;
     private MainViewModel? Model => DataContext as MainViewModel;
     public InvoicePreview() => InitializeComponent();
     private void Preview_Loaded(object sender, RoutedEventArgs e)
@@ -19,7 +19,11 @@ public partial class InvoicePreview : UserControl
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(Fit));
     }
     private void ModelChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)
-    {if(e.PropertyName==nameof(MainViewModel.Zoom)&&!_applyingFit)_fitMode=false; if(e.PropertyName==nameof(MainViewModel.PreviewImage)){_fitMode=true;Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(Fit));}}
+    {if(e.PropertyName==nameof(MainViewModel.Zoom)&&!_applyingFit)_fitMode=false; if(e.PropertyName==nameof(MainViewModel.PreviewImage)){_fitMode=true;Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(Fit));} if(e.PropertyName==string.Empty && Model?.IsCorrecting != _editingVisible) { _editingVisible=Model?.IsCorrecting==true; Dispatcher.BeginInvoke(new Action(()=> { if(_editingVisible)DetailsToggle.IsChecked=true; Details_Toggled(this,new RoutedEventArgs()); if(_editingVisible)CorrectionEditor.BringIntoView(); })); }}
+    private async void Correct_Click(object sender, RoutedEventArgs e)
+    {
+        if(Model is {} vm) await vm.BeginCorrectionAsync();
+    }
     private void Fit_Click(object sender,RoutedEventArgs e){_fitMode=true;Fit();PreviewScroll.ScrollToHome();}
     private void Viewport_SizeChanged(object sender,SizeChangedEventArgs e)
     {
@@ -56,7 +60,8 @@ public partial class InvoicePreview : UserControl
     {
         if (DetailsReveal is null) return;
         DetailsBody.Measure(new Size(Math.Max(100, ActualWidth - 32), double.PositiveInfinity));
-        var target = DetailsToggle.IsChecked == true ? Math.Min(Math.Min(180, Math.Max(90,ActualHeight*.34)), DetailsBody.DesiredSize.Height) : 0;
+        DetailsBody.MaxHeight = Model?.IsCorrecting == true ? 420 : 220;
+        var target = DetailsToggle.IsChecked == true ? Math.Min(Math.Min(Model?.IsCorrecting == true ? 420 : 180, Math.Max(90,ActualHeight*(Model?.IsCorrecting == true ? .7 : .34))), DetailsBody.DesiredSize.Height) : 0;
         // 从当前显示高度接续，快速反向点击也不排队；整个动画始终保留明确高度，结束不切回 Auto。
         var current = DetailsReveal.ActualHeight;
         var animation = new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(220))

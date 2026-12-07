@@ -6,7 +6,7 @@ public static class DemoData
     public static IReadOnlyList<InvoiceRow> Create(int year, int month, bool append)
     {
         var date = new DateTime(year, month, 1);
-        InvoiceRow Row(string file, string category, int day, decimal amount, string status = "可纳入", int pages = 1, bool history = false, string? number = null) => new()
+        InvoiceRow Row(string file, string category, int day, decimal amount, string status = "可报销", int pages = 1, bool history = false, string? number = null) => new()
         {
             FileName = file, Category = category, Date = status == "非本月" ? date.AddMonths(-1).AddDays(4) : date.AddDays(day - 1),
             InvoiceNumber = number ?? $"DEMO{year}{month:00}{day:00}{amount:00000}", Buyer = "诚纬公司（演示）", Amount = amount,

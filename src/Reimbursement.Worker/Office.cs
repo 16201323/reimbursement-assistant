@@ -53,8 +53,8 @@ internal static class Office
             }
             int noteColumn=next;if(!Convert.ToString(s.Cells[1,noteColumn].Value2)!.Contains("备注"))throw new InvalidDataException("备注表头未找到");
             if(job.SetTestNote){s.Cells[2,noteColumn].Value2="技术验证备注：首日保留";s.Cells[2,noteColumn].Font.Bold=true;s.Cells[days+2,noteColumn].Value2="技术验证备注：总计保留";}
-            var noteBefore=new List<(int Row,string Value,bool Bold)>();
-            for(int row=2;row<=days+2;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",(bool)s.Cells[row,noteColumn].Font.Bold));
+            var noteBefore=new List<(int Row,string Value,string Bold)>();
+            for(int row=2;row<=days+2;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",Convert.ToString(s.Cells[row,noteColumn].Font.Bold)??""));
             for(int i=0;i<4;i++)s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]].UnMerge();
             int addedColumns=0;
             for(int i=0;i<4;i++)
@@ -72,7 +72,7 @@ internal static class Office
                 dynamic area=s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]];area.Merge();s.Cells[1,starts[i]].Value2=headers[i];
             }
             foreach(var note in noteBefore)
-                if((Convert.ToString(s.Cells[note.Row,noteColumn].Formula)??"")!=note.Value||(bool)s.Cells[note.Row,noteColumn].Font.Bold!=note.Bold)
+                if((Convert.ToString(s.Cells[note.Row,noteColumn].Formula)??"")!=note.Value||(Convert.ToString(s.Cells[note.Row,noteColumn].Font.Bold)??"")!=note.Bold)
                     throw new InvalidDataException("扩列后备注内容/公式/粗体变化");
             s.Range[$"B2:E{days+1}"].ClearContents();
             foreach(var group in job.All.GroupBy(x=>(x.Date,x.Category)))
@@ -80,9 +80,11 @@ internal static class Office
                 var date=DateTime.ParseExact(group.Key.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
                 if(date.Year!=month.Year||date.Month!=month.Month)throw new InvalidDataException("非本月发票不可导出");
                 int col=Array.IndexOf(Categories,group.Key.Category)+2;if(col<2)throw new InvalidDataException("未知类别");
-                s.Cells[date.Day+1,col].Value2=(double)group.Sum(x=>x.Amount);
+                // 金融口径写入边界：COM Value2 只接受 double，先按分四舍五入（AwayFromZero）再转换，
+                // 避免 decimal→double 的尾差进入单元格，保证每日分类金额与票面合计精确到分一致
+                s.Cells[date.Day+1,col].Value2=(double)decimal.Round(group.Sum(x=>x.Amount),2,MidpointRounding.AwayFromZero);
             }
-            for(int row=2;row<=days+1;row++){s.Cells[row,6].Formula=$"=SUM(B{row}:E{row})";s.Rows[row].RowHeight=80;}
+            for(int row=2;row<=days+1;row++){s.Cells[row,6].Formula=$"=SUM(B{row}:E{row})";s.Rows[row].RowHeight=80;s.Cells[row,noteColumn].WrapText=true;}
             for(int col=2;col<=6;col++){var letter=WorkbookPackage.Column(col);s.Cells[days+2,col].Formula=$"=SUM({letter}2:{letter}{days+1})";}
             s.Range[$"B2:F{days+2}"].NumberFormat="0.00";
             // 在新文件里重建已开票附件，允许接收没有本程序对象名称的合法历史表；原文件只读。
@@ -106,13 +108,14 @@ internal static class Office
                 obj.ShapeRange.LockAspectRatio=0;
                 obj.Width=Math.Max(10,Math.Min(110,(double)cell.Width-8));obj.Height=52;
                 obj.Left=(double)cell.Left+((double)cell.Width-(double)obj.Width)/2;
-                obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;obj.Placement=1;
+                obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;obj.Placement=2;// xlMoveAndSize：对象随单元格移动并调整大小，用户拉宽/拉高单元格时预览图自适应
                 double dx=(double)obj.Left+(double)obj.Width/2-((double)cell.Left+(double)cell.Width/2),dy=(double)obj.Top+(double)obj.Height/2-((double)cell.Top+(double)cell.Height/2);
                 if(Math.Abs(dx)>.6||Math.Abs(dy)>.6)throw new InvalidDataException($"附件中心误差过大 {dx},{dy}");
                 presentations.Add((invoice,(float)(double)obj.Width,(float)(double)obj.Height));snapshots.Add(new{invoice.Identity,dx,dy,row=DateTime.Parse(invoice.Date).Day+1,col=starts[groupIndex]+offset});
             }
             app.Calculate();var total=Convert.ToDecimal(s.Cells[days+2,6].Value2);
-            if(total!=job.All.Sum(x=>x.Amount))throw new InvalidDataException("原件金额与月度汇总不一致");
+            // 总计勾稽改用金融口径分级判等：双方按分舍入后精确比较，消除 Excel SUM 的浮点尾差；相差一分及以上仍拒绝
+            if(!BusinessRules.MoneyEquals(total,job.All.Sum(x=>x.Amount)))throw new InvalidDataException("原件金额与月度汇总不一致");
             s.Activate();app.ActiveWindow.Zoom=65;s.Range["A1"].Select();book.SaveAs(Path.GetFullPath(job.Target),51);
             book.Close(false);book=null;app.Quit();
             double officeSeconds=watch.Elapsed.TotalSeconds;

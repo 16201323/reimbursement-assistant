@@ -81,7 +81,7 @@ public sealed partial class MainViewModel
     {
         RowId=id??Guid.NewGuid().ToString("N"),Data=data,OriginalPath=path,SourceFiles=sources,FileName=origin.Split('→').Last().Trim(),Source=origin,
         InvoiceNumber=data?.Number??"未识别",Category=data?.Category??"未识别",Buyer=data?.Buyer??"未识别",Date=data is null?DateTime.MinValue:DateTime.ParseExact(data.Date,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),DateSource=data?.DateSource??"未识别",Amount=data?.Amount??0,Pages=data?.Pages??1,
-        Status=data is null?error?.Contains("含多张发票")==true?"含多张发票":"识别失败":"可纳入",Explanation=error??"字段识别完成，原件未修改。",IsHistorical=historical
+        Status=data is null?error?.Contains("含多张发票")==true?"含多张发票":"识别失败":"可报销",Explanation=error??"字段识别完成，原件未修改。",IsHistorical=historical
     };
     private void AddRow(InvoiceRow row){row.IsIncluded=row.IsEligible;row.PropertyChanged+=RowChanged;Invoices.Add(row);}
     private void PruneLedger()
@@ -101,16 +101,17 @@ public sealed partial class MainViewModel
             row.FirstRowId=first;
             bool conflict=conflicts[invoice.Identity];
             var status=conflict?"同号信息冲突":first!=row.RowId?"重复发票":BusinessRules.Validate(invoice,CurrentCompany,MonthKey);
-            var reason=status switch{"重复发票"=>Invoices.Any(r=>r.RowId==first)?"同票仅首张具有可选资格；可定位首张。":"首张已移除。请移除该号码的全部相关项后重新导入。","非本月"=>$"归属月份 {invoice.Date[..7]}，当前任务 {MonthKey}","抬头不符"=>"购买方与当前公司不一致","税号不符"=>"购买方税号与当前公司不一致","可纳入"=>"可纳入本次报销；未进行联网真伪查验。",_=>status};
+            var reason=status switch{"重复发票"=>Invoices.Any(r=>r.RowId==first)?"同票仅首张具有可选资格；可定位首张。":"首张已移除。请移除该号码的全部相关项后重新导入。","非本月"=>$"归属月份 {invoice.Date[..7]}，当前任务 {MonthKey}","抬头不符"=>"购买方与当前公司不一致","税号不符"=>"购买方税号与当前公司不一致","可报销"=>"可报销本次报销；未进行联网真伪查验。",_=>status};
+            if (invoice.Correction != null) reason = "人工纠正记录已应用。" + reason;
             row.SetState(status,reason);
-            if(row.IsHistorical&&status!="可纳入")throw new InvalidDataException("历史附件校验失败："+reason);
+            if(row.IsHistorical&&status!="可报销")throw new InvalidDataException("历史附件校验失败："+reason);
         }
         VisibleInvoices.SortDescriptions.Clear();VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Date),System.ComponentModel.ListSortDirection.Ascending));VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Category),System.ComponentModel.ListSortDirection.Ascending));
         VisibleInvoices.Refresh();Refresh();
     }
     public async Task ImportAsync(string[] paths)
     {
-        if(IsBusy||paths.Length==0)return;
+        if(IsBusy||IsCorrecting||paths.Length==0)return;
         try{_=CurrentCompany;}catch(Exception ex){Report(ex);return;}
         Begin("扫描文件");IsIndeterminate=true;var discovered=new List<DiscoveredFile>();int next=0;
         try
@@ -130,7 +131,7 @@ public sealed partial class MainViewModel
                 catch(Exception ex){var message=UserMessage.From(ex);row=From(null,file.Path,file.Origin,file.Sources,message);Issues.Add(new(file.Origin,message,file.Path));LocalFiles.Log("识别失败",ex);}
                 AddRow(row);Revalidate();if(SelectedInvoice==null)SelectedInvoice=row;
             }
-            Notice=$"已处理 {discovered.Count} 个 PDF；{ProblemCount} 张不可纳入。";End("导入完成");
+            Notice=$"已处理 {discovered.Count} 个 PDF；{ProblemCount} 张不可报销。";End("导入完成");
         }
         catch(OperationCanceledException)
         {
@@ -141,11 +142,12 @@ public sealed partial class MainViewModel
     }
     private async Task RetryRealAsync(InvoiceRow? row)
     {
-        if(IsBusy||row?.OriginalPath==null||row.IsHistorical)return;var wasIncluded=row.IsIncluded;var wasEligible=row.IsEligible;Begin("重新识别一张发票");row.SetRetrying(true);
+        if(IsBusy||IsCorrecting||row?.OriginalPath==null||row.IsHistorical)return;var wasIncluded=row.IsIncluded;var wasEligible=row.IsEligible;Begin("重新识别一张发票");row.SetRetrying(true);
         try
         {
             var result=await _worker.RunAsync(new("parse",_taskDirectory,Inputs:[row.Source],File:row.OriginalPath),_operation!.Token);
             var updated=From(result.Invoices!.Single(),row.OriginalPath,row.Source,row.SourceFiles,id:row.RowId);
+            updated.IsIncluded = wasEligible ? wasIncluded : updated.IsEligible;
             var index=Invoices.IndexOf(row);row.PropertyChanged-=RowChanged;updated.PropertyChanged+=RowChanged;Invoices[index]=updated;Revalidate();if(wasEligible&&updated.IsEligible)updated.IsIncluded=wasIncluded;SelectedInvoice=updated;End("重新识别完成");
         }
         catch(Exception ex){row.SetRetrying(false);row.SetState("识别失败",ex is OperationCanceledException?"已取消重新识别":UserMessage.From(ex));if(ex is not OperationCanceledException)Report(ex,row.OriginalPath);End("重新识别结束");}
@@ -156,7 +158,7 @@ public sealed partial class MainViewModel
         try
         {
             var result=await _worker.RunAsync(new("history",_taskDirectory,File:path),_operation!.Token,WorkerProgress);
-            var company=Settings.Companies.FirstOrDefault(c=>result.Invoices!.All(i=>BusinessRules.Normalize(i.Buyer)==BusinessRules.Normalize(c.Name)&&(i.TaxNumber.Length==0||i.TaxNumber.Equals(c.TaxNumber,StringComparison.OrdinalIgnoreCase))))??throw new InvalidDataException("历史购买方未匹配公司配置，请先添加正确公司");
+            var company=Settings.Companies.FirstOrDefault(c=>result.Invoices!.All(i=>BusinessRules.Validate(i,c,result.Month!)=="可报销"))??throw new InvalidDataException("历史购买方名称及税号未匹配公司配置，或必填字段缺失");
             foreach(var row in Invoices)row.PropertyChanged-=RowChanged;Invoices.Clear();_firstRows.Clear();Issues.Clear();
             _company=company.Name;_year=int.Parse(result.Month![..4]);_month=int.Parse(result.Month[5..]);IsAppend=true;_historyFile=path;
             foreach(var invoice in result.Invoices!)AddRow(From(invoice,invoice.Path,invoice.Origin,[],historical:true));

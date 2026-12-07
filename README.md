@@ -2,11 +2,11 @@
 
 Windows 本地报销整理工具，采用 C# / .NET 10 / WPF / WPF UI。导入电子发票 PDF、ZIP 或文件夹，核对、勾选后导出包含 PDF 原件的月度 Excel 报销单。
 
-当前版本：0.2.2 功能测试版。扫描件 OCR、发票联网验真和人工编辑识别字段不在范围内；99.9% 整票正确率尚未通过独立验收。
+当前本地版本：0.2.12 功能测试版。支持异常票人工纠正及购方信息补录、住宿消费日期确认，修改留痕并重新校验。扫描件OCR和发票联网验真不在范围内；99.9%整票正确率尚未通过独立验收。
 
 ## 下载与运行
 
-从本仓库 Releases 下载 `ReimbursementAssistant-0.2.2-win-x64.exe`，Windows x64 上直接运行，无需另装 .NET。导出需要 Excel 或 WPS 桌面版；首次运行会释放本地依赖缓存。
+历史发布包从本仓库Releases获取；本次0.2.12为本地Preview，文件位于`artifacts/release/preview/ReimbursementAssistant-0.2.12-win-x64.exe`，未上传。Windows x64上直接运行，无需另装.NET。导出需要Excel或WPS桌面版；首次运行会释放本地依赖缓存。当前结果见[0.2.9验证报告](docs/recognition-validation-0.2.9.zh-CN.md)。
 
 ![主界面演示](docs/images/main-window-demo.png)
 
