@@ -35,13 +35,23 @@ public sealed class InvoiceRow : ObservableObject
     public bool IsEligible => Status == "可纳入" && !IsHistorical;
     public bool IsDuplicate => Status == "重复发票";
     public bool IsBlocked => !IsHistorical && !IsEligible;
-    public string InformationColor => "#172B40";
-    public string InformationHeaderColor => IsBlocked ? StatusColor : "#172B40";
+    public string InformationColor => "#EAF1F7";
+    public string InformationHeaderColor => IsBlocked ? StatusColor : "#EAF1F7";
     public string KeyInformation => $"识别状态：{Kind}\n价税合计：{(Data is null && !InvoiceNumber.StartsWith("DEMO") ? "未识别" : AmountText)}\n发票号码：{InvoiceNumber}\n发票代码：{(string.IsNullOrEmpty(Data?.Code) ? "无 / 未识别" : Data.Code)}\n购买方：{Buyer}\n购买方税号：{(string.IsNullOrEmpty(Data?.TaxNumber) ? "未识别" : Data.TaxNumber)}\n归属日期：{DateText}（{DateSource}）\n开票日期：{Data?.IssueDate ?? "未识别"}\n费用类别：{Category}\nPDF 页数：{Pages}\n原始来源：{Source}";
     public string Kind => IsHistorical ? "历史保留" : Status;
     public string DateText => Date == DateTime.MinValue ? "未识别" : Date.ToString("yyyy-MM-dd");
     public string AmountText => $"¥{Amount:N2}";
-    public string StatusColor => IsHistorical ? "#525E70" : Status == "可纳入" ? "#15754B" : Status == "非本月" ? "#946100" : "#B42318";
+    // 状态颜色统一规则：可纳入为青绿；识别失败、含多张发票属于读不到可用票面的严重异常，用红色；
+    // 其余异常（金额异常、抬头/税号不符、非本月、重复发票、同号信息冲突等）统一用黄色警告。
+    // 历史保留与重新识别中不是异常状态：前者自动纳入，后者为临时处理态，均保持灰色中性，避免误报。
+    // 除可纳入外，其余状态都由 IsEligible 判定为禁选，颜色只表达严重程度，不改变勾选资格。
+    public string StatusColor => Status switch
+    {
+        _ when IsHistorical || Status == "重新识别中" => "#B1C1CF",
+        "可纳入" => "#6AD4CE",
+        "识别失败" or "含多张发票" => "#FF6B75",
+        _ => "#EDC389"
+    };
     private bool _included;
     public bool IsIncluded { get => IsHistorical || _included; set { if (IsEligible) Set(ref _included, value); } }
 }

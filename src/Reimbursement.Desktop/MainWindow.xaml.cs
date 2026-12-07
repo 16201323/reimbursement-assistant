@@ -17,19 +17,22 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     public MainWindow()
     {
         InitializeComponent(); DataContext = Model;
+        ExportButton.IsEnabledChanged+=(_,_)=>ExportButton.Foreground=ExportButton.IsEnabled?System.Windows.Media.Brushes.White:System.Windows.Media.Brushes.DimGray;
+        ExportButton.Foreground=ExportButton.IsEnabled?System.Windows.Media.Brushes.White:System.Windows.Media.Brushes.DimGray;
         Model.NewTaskConfirmationRequested += () =>
         {
-            if (MessageBox.Show(this, "新建任务将放弃当前未导出的任务。是否继续？\n原文件不会被删除。", "新建任务", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+            if (Views.AppDialog.Show(this, "新建任务将放弃当前未导出的任务。是否继续？\n原文件不会被删除。", "新建任务", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
                 Model.NewTask();
         };
         Model.RemoveConfirmationRequested += row =>
         {
-            if(MessageBox.Show(this,$"确定从本任务移除“{row.FileName}”？\n原始文件不会删除。","移除发票",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK)Model.RemoveInvoice(row);
+            if(Views.AppDialog.Show(this,$"确定从本任务移除“{row.FileName}”？\n原始文件不会删除。","移除发票",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK)Model.RemoveInvoice(row);
         };
         Model.ImportRequested += ImportRequested;
         Model.AppendRequested += AppendRequested;
         Model.ExportRequested += ExportRequested;
-        Model.IssuesChanged += () => Dispatcher.BeginInvoke(new Action(()=>Errors_Click(this,new RoutedEventArgs())));
+        Model.ExportCompleted += (path,elapsed)=>{ new Views.ExportCompletedWindow(path,elapsed){Owner=this}.ShowDialog(); ReactivateOwner(); };
+        Model.IssuesChanged += () => { if(IsVisible)Dispatcher.BeginInvoke(new Action(()=>Errors_Click(this,new RoutedEventArgs()))); };
 
         _timer.Tick += (_, _) => Model.Tick();
         Closed += (_, _) => { _timer.Stop(); Model.Stop(); _updateWindow?.Close(); };
@@ -37,7 +40,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             if(_allowClose||Model.IsDemo)return;
             e.Cancel=true;
-            if((Model.HasUnexportedContent||Model.IsBusy)&&MessageBox.Show(this,"当前有未导出的内容或正在进行的任务。关闭将结束当前任务，原文件不会删除。是否继续？","关闭报销助手",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
+            if((Model.HasUnexportedContent||Model.IsBusy)&&Views.AppDialog.Show(this,"当前有未导出的内容或正在进行的任务。关闭将结束当前任务，原文件不会删除。是否继续？","关闭报销单批量代填助手",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
             await Model.ShutdownAsync();_allowClose=true;_=Dispatcher.BeginInvoke(new Action(Close));
         };
     }
@@ -46,6 +49,37 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Width = Math.Min(1440, SystemParameters.WorkArea.Width - 40);
         Height = Math.Min(900, SystemParameters.WorkArea.Height - 40);
         Model.Update.Check("发现新版", false); _timer.Start(); Adapt();
+    }
+    // 关闭子弹窗或通用对话框后，把主窗口从最小化恢复并置前激活，修复“关弹窗主窗口最小化”。
+    private void ReactivateOwner(){ if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal; Activate(); }
+    private bool ConfirmLeave(string action)
+    {
+        if(!Model.CanNavigateAway){Views.AppDialog.Show(this,Model.NavigationHint,action);return false;}
+        return !Model.HasUnexportedContent||Views.AppDialog.Show(this,$"{action}将放弃本次进度，是否继续？",action,MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK;
+    }
+    // 返回启动页：先隐藏主界面再显示启动页，两窗口互斥不同时出现；在启动页直接关闭则结束程序
+    private async void Home_Click(object sender,RoutedEventArgs e)
+    {
+        if(!ConfirmLeave("返回启动页"))return;
+        _errorsWindow?.Close();_updateWindow?.Close();Model.NewTask();
+        Hide();
+        var entered=new Views.StartupWindow(Model).ShowDialog()==true;
+        if(entered){ Show(); Activate(); }
+        else { try{await Model.ShutdownAsync();}finally{_allowClose=true;Close();} }
+    }
+    private async void Restart_Click(object sender,RoutedEventArgs e)
+    {
+        if(!ConfirmLeave("重启"))return;
+        try
+        {
+            var exe=Environment.ProcessPath??throw new InvalidOperationException("无法定位程序路径");
+            var start=new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=AppContext.BaseDirectory};
+            start.ArgumentList.Add("--wait-for-process");start.ArgumentList.Add(Environment.ProcessId.ToString());
+            if(Model.IsDemo)start.ArgumentList.Add("--demo");
+            _=System.Diagnostics.Process.Start(start)??throw new InvalidOperationException("重启进程未能启动");
+            IsEnabled=false;await Model.ShutdownAsync();_allowClose=true;Close();
+        }
+        catch(Exception ex){IsEnabled=true;Views.AppDialog.Show(this,"未能重启："+Services.UserMessage.From(ex),"重启失败");}
     }
     private void Window_SizeChanged(object sender, SizeChangedEventArgs e) => Adapt();
     private void Pane_Checked(object sender, RoutedEventArgs e) { if (IsLoaded) Adapt(true); }
@@ -78,7 +112,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void Update_Click(object sender, RoutedEventArgs e)
     {
         if (_updateWindow is { IsVisible: true }) { _updateWindow.Activate(); return; }
-        _updateWindow = new(Model) { Owner = this }; _updateWindow.Show();
+        _updateWindow = new(Model); Views.AppDialog.Own(this, _updateWindow); _updateWindow.Show();
     }
     private void BeginUpdate_Click(object sender, RoutedEventArgs e) { Model.Update.BeginDownload(); Update_Click(sender, e); }
     private async void ImportRequested(string? kind)
@@ -91,13 +125,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private async void Files_Drop(object sender,DragEventArgs e){e.Handled=true;if(!Model.IsBusy&&e.Data.GetData(DataFormats.FileDrop) is string[] paths)await Model.ImportAsync(paths);}
     private async void AppendRequested()
     {
-        if(Model.HasUnexportedContent&&MessageBox.Show(this,"载入历史报销单将替换当前未导出任务。是否继续？","继续已有报销单",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
-        var dialog=new Microsoft.Win32.OpenFileDialog{Filter="Excel 报销单|*.xlsx"};if(dialog.ShowDialog(this)==true)await Model.ReadHistoryAsync(dialog.FileName);
+        if(Model.HasUnexportedContent&&Views.AppDialog.Show(this,"载入历史报销单将替换当前未导出任务。是否继续？","继续已有报销单",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
+        var dialog=new Microsoft.Win32.OpenFileDialog{Filter="Excel 报销单|*.xlsx"};var ok=dialog.ShowDialog(this)==true;ReactivateOwner();if(ok)await Model.ReadHistoryAsync(dialog.FileName);
     }
     private async void ExportRequested()
     {
-        var dialog=new Microsoft.Win32.SaveFileDialog{Filter="Excel 报销单|*.xlsx",FileName=$"报销单_{Model.Year:D4}{Model.Month:D2}.xlsx",OverwritePrompt=true};
-        if(dialog.ShowDialog(this)==true)await Model.ExportAsync(dialog.FileName);
+        // 导出新版本（追加模式）时在文件名后追加时间戳，避免覆盖既有文件；新建模式保持原名。
+        var baseName=$"报销单_{Model.Year:D4}{Model.Month:D2}";
+        var fileName=Model.IsAppend?$"{baseName}_{DateTime.Now:yyyyMMddHHmm}.xlsx":$"{baseName}.xlsx";
+        var dialog=new Microsoft.Win32.SaveFileDialog{Filter="Excel 报销单|*.xlsx",FileName=fileName,OverwritePrompt=true};
+        var ok=dialog.ShowDialog(this)==true;ReactivateOwner();
+        if(ok)await Model.ExportAsync(dialog.FileName);
     }
     private Window? _errorsWindow;
     private void Errors_Click(object sender, RoutedEventArgs e)
@@ -105,8 +143,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if(!Model.IsDemo)
         {
             if(_errorsWindow is {IsVisible:true}){_errorsWindow.Activate();return;}
-            _errorsWindow=new Window{Owner=this,Title="读取与识别异常",Width=720,Height=440,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-            var root=new DockPanel{Margin=new Thickness(20)};var list=new ListBox{ItemsSource=Model.Issues};
+            _errorsWindow=new Window{Title="读取与识别异常",Width=720,Height=440,WindowStartupLocation=WindowStartupLocation.CenterOwner}; Views.AppDialog.Own(this,_errorsWindow);
+            Views.DialogTheme.Apply(_errorsWindow);
+            var root=new DockPanel{Margin=new Thickness(20)};var list=new ListBox{ItemsSource=Model.Issues,Background=(System.Windows.Media.Brush)FindResource("SurfaceBrush"),Foreground=(System.Windows.Media.Brush)FindResource("InkBrush")};
+            if(Model.Issues.Count==0)list.ItemsSource=new[]{new ImportProblem("暂无读取与识别错误","重复或非本月发票可在列表中点击查看原因。",null)};
             var template=new DataTemplate(typeof(ImportProblem));var panel=new FrameworkElementFactory(typeof(StackPanel));
             foreach(var property in new[]{nameof(ImportProblem.Origin),nameof(ImportProblem.Message),nameof(ImportProblem.Path)})
             {
@@ -114,11 +154,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             }
             template.VisualTree=panel;list.ItemTemplate=template;
             var actions=new WrapPanel();DockPanel.SetDock(actions,Dock.Bottom);
-            foreach(var folder in new[]{false,true}){var button=new Wpf.Ui.Controls.Button{Content=folder?"打开所在文件夹":"打开文件",Margin=new Thickness(0,12,10,0)};button.Click+=(_,_)=>{try{Services.LocalFiles.Open((list.SelectedItem as ImportProblem)?.Path,folder);}catch(Exception ex){MessageBox.Show(_errorsWindow,ex.Message);}};actions.Children.Add(button);}
+            foreach(var folder in new[]{false,true}){var button=new Wpf.Ui.Controls.Button{Content=folder?"打开所在文件夹":"打开文件",Margin=new Thickness(0,12,10,0)};button.Click+=(_,_)=>{try{Services.LocalFiles.Open((list.SelectedItem as ImportProblem)?.Path,folder);}catch(Exception ex){Views.AppDialog.Show(_errorsWindow,Services.UserMessage.From(ex));}};actions.Children.Add(button);}
             root.Children.Add(actions);root.Children.Add(list);_errorsWindow.Content=root;_errorsWindow.Show();return;
         }
         var rows = Model.Invoices.Where(i => !i.IsEligible && !i.IsHistorical).ToList();
-        var window = new Window { Owner = this, Title = "异常详情 · 模拟数据", Width = 660, Height = 460, WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = FontFamily, FontSize = 14 };
+        var window = new Window { Title = "异常详情 · 模拟数据", Width = 660, Height = 460, WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = FontFamily, FontSize = 14 };
         var stack = new StackPanel { Margin = new(24) };
         stack.Children.Add(new TextBlock { Text = $"{rows.Count} 张演示异常票，不阻塞其他正常票", FontSize = 20, Margin = new(0, 0, 0, 16) });
         foreach (var row in rows)
@@ -130,7 +170,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 actions.Children.Add(new Wpf.Ui.Controls.Button { Content = label, Margin = new(0, 8, 8, 0), Command = Model.ExplainCommand, CommandParameter = label });
             stack.Children.Add(actions);
         }
-        window.Content = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; window.Show();
+        window.Content = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; Views.AppDialog.Own(this, window); window.Show();
     }
     private void InvoiceGrid_KeyDown(object sender, KeyEventArgs e)
     {

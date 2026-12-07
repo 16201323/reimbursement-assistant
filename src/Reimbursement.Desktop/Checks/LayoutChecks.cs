@@ -13,15 +13,14 @@ internal static class LayoutChecks
         var all=Descendants(window).ToArray();
         var buttons=all.OfType<Button>().ToArray();
         if(buttons.Any(b=>b.Content is string s&&new[]{"公司配置","日志","新建任务","导入 PDF / ZIP","导入文件夹","重新识别","从列表移除"}.Contains(s)))throw new InvalidOperationException("旧工具栏入口仍存在");
-        var month=all.OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="报销月份");
-        if(month.ActualWidth<100)throw new InvalidOperationException("月份控件太窄");
+        if(all.OfType<ComboBox>().Any(c=>AutomationProperties.GetName(c) is "报销月份" or "报销年份" or "报销公司"))throw new InvalidOperationException("主界面仍可编辑任务信息");
         if(window.FindName("ListImportButton") is not Button import||!import.IsVisible)throw new InvalidOperationException("缺少列表导入入口");
-        if(window.FindName("ContinueButton") is not Button)throw new InvalidOperationException("缺少突出历史入口");
+        if(!buttons.Any(b=>Equals(b.Content,"返回启动页"))||!buttons.Any(b=>Equals(b.Content,"重启")))throw new InvalidOperationException("缺少返回或重启入口");
         if(import is not Wpf.Ui.Controls.SplitButton split||split.Flyout is not ContextMenu menu||menu.Items.OfType<MenuItem>().All(i=>!Equals(i.CommandParameter,"folder")))throw new InvalidOperationException("缺少独立原生文件夹导入入口");
         var grid=(DataGrid)window.FindName("InvoiceGrid");
         if(grid.Columns.Single(c=>Equals(c.Header,"价税合计")).ActualWidth<140)throw new InvalidOperationException("大额金额列宽不足");
         if(buttons.Any(b=>Equals(b.Content,"重置")||Equals(b.Content,"查看来源压缩包")))throw new InvalidOperationException("预览冗余入口仍存在");
-        return "PASS 简化工具栏、列表导入、突出历史入口及月份宽度\n";
+        return "PASS 原控件保留、只读任务信息、返回与重启入口\n";
     }
     public static async Task Capture(MainWindow window)
     {

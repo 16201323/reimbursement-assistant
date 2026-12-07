@@ -17,7 +17,7 @@ internal static class StateChecks
         void Expect(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
         Check("类别筛选不改变全任务勾选与金额", () => { dynamic vm = create(); var total = vm.TotalAmount; var count = vm.SelectedCount; vm.Category = "住宿费"; Expect(vm.TotalAmount == total && vm.SelectedCount == count, "筛选改变统计"); });
         Check("当前行切换不改变纳入集合", () => { dynamic vm = create(); var total = vm.TotalAmount; vm.SelectedInvoice = vm.Invoices[2]; Expect(vm.TotalAmount == total, "切换行改变金额"); });
-        Check("全选跨类别且排除异常票", () => { dynamic vm = create(); vm.ClearSelection(); vm.Category = "住宿费"; vm.SelectAll(); Expect(vm.SelectedCount == 5, "全选作用域错误"); });
+        Check("全选只作用于当前类别且排除异常票", () => { dynamic vm = create(); vm.ClearSelection(); vm.Category = "住宿费"; vm.SelectAll(); Expect(vm.SelectedCount > 0 && ((ViewModels.MainViewModel)vm).Invoices.Where(r => r.IsIncluded).All(r => r.Category == "住宿费"), "全选作用域错误"); });
         Check("重复和跨月票无法勾选", () => { dynamic vm = create(); vm.Invoices[5].IsIncluded = true; vm.Invoices[6].IsIncluded = true; Expect(!vm.Invoices[5].IsIncluded && !vm.Invoices[6].IsIncluded, "异常票获得纳入资格"); });
         Check("处理中禁用导出与月份", () => { dynamic vm = create(); vm.LoadScenario("处理中"); Expect(!vm.CanExport && !vm.CanChangeMonth, "处理中可导出或改月"); });
         Check("取消先进入结算态", () => { dynamic vm = create(); vm.LoadScenario("处理中"); vm.CancelProcessing(); Expect(vm.IsBusy && !vm.CanExport, "取消立即允许导出"); vm.Tick(); Expect(!vm.IsBusy, "未完成取消结算"); });
@@ -43,7 +43,13 @@ internal static class StateChecks
             var vm=(ViewModels.MainViewModel)create();Expect(vm.RetryCommand.CanExecute(vm.Invoices[0]),"普通票没有行重识别");vm.LoadScenario("追加模式");
             var row=vm.Invoices.First(i=>i.IsHistorical);Expect(!vm.RetryCommand.CanExecute(row)&&!vm.RemoveCommand.CanExecute(row),"历史票可重识别或移除");
         });
-        output.AppendLine($"RESULT: {20 - failures}/20 passed");
+        Check("取消只改变当前类别", () => { var vm=(ViewModels.MainViewModel)create(); var other=vm.Invoices.Where(r=>r.Category!="住宿费").Select(r=>r.IsIncluded).ToArray(); vm.Category="住宿费"; vm.ClearSelection(); Expect(vm.Invoices.Where(r=>r.Category!="住宿费").Select(r=>r.IsIncluded).SequenceEqual(other),"其他类别选择被改变"); });
+        Check("任务启动后公司与月份固定", () => { dynamic vm=create(); vm.LoadScenario("空列表"); vm.LockTask(); Expect(!vm.CanChangeCompany&&!vm.CanChangeMonth,"启动后仍可修改任务"); });
+        Check("处理中禁止返回与重启", () => { dynamic vm=create(); vm.LoadScenario("处理中"); Expect(!vm.CanNavigateAway,"后台处理中可导航"); });
+        Check("导出按钮按模式显示", () => { dynamic vm=create(); Expect(vm.ExportButtonText=="导出报销单","新建文案错误"); vm.LoadScenario("追加模式"); Expect(vm.ExportButtonText=="导出新版本","追加文案错误"); });
+        Check("下载更新时禁止返回与重启", () => { dynamic vm=create(); vm.Update.Check("发现新版");vm.Update.Tick();vm.Update.BeginDownload();Expect(!vm.CanNavigateAway,"下载期间可导航");vm.Update.CancelDownload();Expect(vm.CanNavigateAway,"取消后没有解锁"); });
+        Check("空任务锁定后属性不可绕过", () => { dynamic vm=create();vm.LoadScenario("空列表");vm.LockTask();var year=vm.Year;var company=vm.Company;vm.Year=year+1;vm.Company="另一家公司（演示）";Expect(vm.Year==year&&vm.Company==company,"只读信息可绕过"); });
+        output.AppendLine($"RESULT: {26 - failures}/26 passed");
         return (failures, output.ToString());
     }
 }

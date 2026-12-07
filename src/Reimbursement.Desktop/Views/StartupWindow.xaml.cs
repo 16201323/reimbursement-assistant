@@ -1,0 +1,38 @@
+using System.Windows;
+using Reimbursement.Desktop.ViewModels;
+
+namespace Reimbursement.Desktop.Views;
+
+// 启动页与主界面保持同一深色主题，基类与主窗口一致使用 FluentWindow，标题栏显示程序统一名称
+public partial class StartupWindow : Wpf.Ui.Controls.FluentWindow
+{
+    private readonly MainViewModel _model;
+    public StartupWindow(MainViewModel model)
+    {
+        InitializeComponent(); _model=model; DataContext=model;
+        CompanyChoice.SelectedItem=model.Company; YearChoice.SelectedItem=model.Year; MonthChoice.SelectedItem=model.Month;
+        Closing+=(_,e)=> { if(model.IsBusy) { e.Cancel=true; ValidationLabel.Text="正在校验报销单，请等待结束后再关闭。"; } };
+    }
+    private void New_Click(object sender,RoutedEventArgs e)
+    {
+        if(_model.IsBusy)return;
+        if(CompanyChoice.SelectedItem is not string company || YearChoice.SelectedItem is not int year || MonthChoice.SelectedItem is not int month) { ValidationLabel.Text="请选择公司、年份和月份。";return; }
+        _model.NewTask();_model.Company=company;_model.Year=year;_model.Month=month;_model.LockTask();DialogResult=true;
+    }
+    private async void Choose_Click(object sender,RoutedEventArgs e)
+    {
+        if(_model.IsBusy)return;
+        var picker=new Microsoft.Win32.OpenFileDialog {Title="选择已有报销单",Filter="Excel 报销单|*.xlsx",CheckFileExists=true};
+        if(picker.ShowDialog(this)!=true)return;
+        ContinueAction.IsEnabled=false;ContinueAction.Foreground=System.Windows.Media.Brushes.DimGray;FileLabel.Text=picker.FileName;ValidationLabel.Text="正在校验报销单结构、公司、年月、PDF附件及金额…";
+        _model.NewTask();await _model.ReadHistoryAsync(picker.FileName);
+        if(_model.HistoryValidated)
+        {
+            ValidationLabel.Text=$"校验通过\n{_model.Company}\n{_model.TaskMonthText} · 历史 {_model.HistoryCount} 张 · ¥{_model.HistoryAmount:N2}";
+            ContinueAction.IsEnabled=true;ContinueAction.Foreground=System.Windows.Media.Brushes.White;
+        }
+        else { var reason=_model.Notice;_model.NewTask();ValidationLabel.Text="校验未通过："+reason; }
+    }
+    private void Continue_Click(object sender,RoutedEventArgs e)
+    {if(!_model.IsBusy&&_model.HistoryValidated){_model.LockTask();DialogResult=true;}}
+}

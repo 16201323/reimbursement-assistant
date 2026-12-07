@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal record OfficeJob(string Kind,string Source,string Target,string Month,List<Invoice> All,List<string> NewNumbers,string Assets,bool NewWorkbook,bool Patch=true,bool SetTestNote=false,bool SaveOnly=false);
+internal record OfficeJob(string Kind,string Source,string Target,string Month,List<Invoice> All,List<string> NewNumbers,string Assets,bool NewWorkbook,bool Patch=true,bool SetTestNote=false,bool SaveOnly=false,string? TypographySource=null);
 internal static class Office
 {
     [DllImport("ole32.dll",PreserveSig=false)] static extern void CoCreateInstance(in Guid clsid,IntPtr outer,uint context,in Guid iid,[MarshalAs(UnmanagedType.IDispatch)]out object instance);
@@ -118,6 +118,7 @@ internal static class Office
             double officeSeconds=watch.Elapsed.TotalSeconds;
             WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target);
             if(job.Patch)WorkbookPackage.PatchPreviews(job.Target,presentations,job.Assets);
+            WorkbookPackage.RestoreTypography(job.TypographySource??job.Source,job.Target,!job.NewWorkbook);
             return new{job.Kind,job.Target,count=job.All.Count,total,days,addedColumns,noteColumn,officeSeconds,totalSeconds=watch.Elapsed.TotalSeconds,placements=snapshots};
         }
         finally

@@ -35,7 +35,7 @@ public sealed partial class UpdateViewModel
             _release=release;HasNewVersion=true;IsReady=false;ShowBanner=manual||!_deferred;_status="发现正式版 "+release.Version;
         }
         catch(HttpRequestException ex)when(ex.StatusCode==System.Net.HttpStatusCode.Forbidden||ex.StatusCode==System.Net.HttpStatusCode.TooManyRequests){_status="GitHub 更新检查频率受限，请稍后重试；报销功能不受影响";HasNewVersion=false;Services.LocalFiles.Log("GitHub更新检查限流",ex);}
-        catch(Exception ex){_status="未能检查更新："+ex.Message;HasNewVersion=false;Services.LocalFiles.Log("更新检查失败",ex);}
+        catch(Exception ex){_status="未能检查更新："+UserMessage.From(ex);HasNewVersion=false;Services.LocalFiles.Log("更新检查失败",ex);}
         finally{IsChecking=false;Refresh();}
     }
     public static void VerifyRelease(ReleaseManifest release,string publicKey)
@@ -73,7 +73,7 @@ public sealed partial class UpdateViewModel
             var target=Path.Combine(root,"update-"+_release.Version+".exe");File.Move(temp,target,true);DownloadedPackage=target;IsReady=true;_status="更新下载并校验完成，等待用户安装";
         }
         catch(OperationCanceledException){_status="已取消下载，当前版本可继续使用";}
-        catch(Exception ex){IsReady=false;_status="更新下载失败："+ex.Message;Services.LocalFiles.Log("下载更新失败",ex);}
+        catch(Exception ex){IsReady=false;_status="更新下载失败："+UserMessage.From(ex);Services.LocalFiles.Log("下载更新失败",ex);}
         finally{IsDownloading=false;if(File.Exists(temp))File.Delete(temp);Refresh();}
     }
 }

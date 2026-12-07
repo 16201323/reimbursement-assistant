@@ -95,6 +95,51 @@ internal static class WorkbookPackage
         {using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}
         File.Move(temp,file,true);
     }
+    public static void RestoreTypography(string source,string target,bool preserveNotes=false)
+    {
+        var before=Read(source);var after=Read(target);
+        var sourceSheet=SheetPart(before,"已开票");var targetSheet=SheetPart(after,"已开票");
+        var original=Xml(before[sourceSheet]);var saved=Xml(after[targetSheet]);
+        var sourceValues=Cells(before,sourceSheet);var targetValues=Cells(after,targetSheet);
+        int Total(Dictionary<string,string> values)=>int.Parse(values.Single(x=>x.Value=="总计"&&System.Text.RegularExpressions.Regex.IsMatch(x.Key,@"^A\d+$")).Key[1..]);
+        int oldTotal=Total(sourceValues),newTotal=Total(targetValues);
+        var originalCells=original.Descendants(M+"c").ToDictionary(c=>(string)c.Attribute("r")!);
+        var oldStyles=Xml(before["xl/styles.xml"]);var newStyles=Xml(after["xl/styles.xml"]);
+        var sourceFonts=oldStyles.Root!.Element(M+"fonts")!.Elements().ToArray();var sourceXfs=oldStyles.Root.Element(M+"cellXfs")!.Elements().ToArray();
+        var fonts=newStyles.Root!.Element(M+"fonts")!;var xfs=newStyles.Root.Element(M+"cellXfs")!;
+        var existingXfs=xfs.Elements().ToArray();var cache=new Dictionary<(int,int),int>();
+        int Number(string column){int n=0;foreach(var c in column)n=n*26+c-'A'+1;return n;}
+        var sourceHeaders=sourceValues.Where(x=>System.Text.RegularExpressions.Regex.IsMatch(x.Key,@"^[A-Z]+1$")&&x.Value.Length>0&&Number(x.Key[..^1])>=7).OrderBy(x=>Number(x.Key[..^1])).ToArray();
+        var targetHeaders=targetValues.Where(x=>System.Text.RegularExpressions.Regex.IsMatch(x.Key,@"^[A-Z]+1$")&&x.Value.Length>0&&Number(x.Key[..^1])>=7).OrderBy(x=>Number(x.Key[..^1])).ToArray();
+        foreach(var cell in saved.Descendants(M+"c"))
+        {
+            var address=(string)cell.Attribute("r")!;var match=System.Text.RegularExpressions.Regex.Match(address,@"^([A-Z]+)(\d+)$");int col=Number(match.Groups[1].Value),row=int.Parse(match.Groups[2].Value);
+            if(preserveNotes&&targetHeaders.Any(h=>h.Value.Contains("备注")&&Number(h.Key[..^1])<=col))continue;
+            int sourceRow=row>newTotal?row-newTotal+oldTotal:row==newTotal?oldTotal:row==1?1:Math.Min(row,oldTotal-1),sourceCol=col;
+            if(col>=7)
+            {
+                var head=targetHeaders.LastOrDefault(h=>Number(h.Key[..^1])<=col);
+                var index=Array.FindIndex(sourceHeaders,h=>h.Value==head.Value);
+                if(index<0)continue;
+                int start=Number(sourceHeaders[index].Key[..^1]),end=index+1<sourceHeaders.Length?Number(sourceHeaders[index+1].Key[..^1])-1:start;
+                sourceCol=Math.Min(end,start+col-Number(head.Key[..^1]));
+            }
+            if(!originalCells.TryGetValue(Column(sourceCol)+sourceRow,out var originalCell))continue;
+            int fontId=int.Parse(sourceXfs[int.Parse((string?)originalCell.Attribute("s")??"0")].Attribute("fontId")!.Value);
+            int styleId=int.Parse((string?)cell.Attribute("s")??"0");
+            if(!cache.TryGetValue((styleId,fontId),out var replacement))
+            {
+                var font=sourceFonts[fontId];var list=fonts.Elements().ToList();int mapped=list.FindIndex(f=>XNode.DeepEquals(f,font));if(mapped<0){mapped=list.Count;fonts.Add(new XElement(font));}
+                var style=new XElement(existingXfs[styleId]);style.SetAttributeValue("fontId",mapped);style.SetAttributeValue("applyFont",1);
+                replacement=xfs.Elements().Count();xfs.Add(style);cache[(styleId,fontId)]=replacement;
+            }
+            cell.SetAttributeValue("s",replacement);
+        }
+        fonts.SetAttributeValue("count",fonts.Elements().Count());xfs.SetAttributeValue("count",xfs.Elements().Count());
+        void Put(string part,XDocument xml){using var ms=new MemoryStream();xml.Save(ms);after[part]=ms.ToArray();}
+        Put("xl/styles.xml",newStyles);Put(targetSheet,saved);
+        var temp=target+".typography";try{using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in after){using var stream=zip.CreateEntry(entry.Key).Open();stream.Write(entry.Value);}File.Move(temp,target,true);}finally{if(File.Exists(temp))File.Delete(temp);}
+    }
     public static string Column(int col){var result="";while(col>0){col--;result=(char)('A'+col%26)+result;col/=26;}return result;}
     public static string FormulaAt(Dictionary<string,XElement> cells,string key)
     {

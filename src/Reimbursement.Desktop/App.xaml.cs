@@ -8,7 +8,23 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if(e.Args.Length>=2&&e.Args[0]=="--wait-for-process"&&int.TryParse(e.Args[1],out var previousId))
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;
+            try { using var previous=System.Diagnostics.Process.GetProcessById(previousId);await previous.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
+            catch(ArgumentException) { }
+            catch(Exception) { Shutdown(1);return; }
+            ShutdownMode=ShutdownMode.OnLastWindowClose;
+        }
         Services.LocalFiles.CleanupAbandonedTasks();
+        if(e.Args.Contains("--state-only"))
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;
+            var checks=Checks.StateChecks.Run(()=>new ViewModels.MainViewModel(true));
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"state-only.txt"),checks.Text);
+            Shutdown(checks.Failures==0?0:1);return;
+        }
+
         if(e.Args.Length>=2 && e.Args[0]=="--integration-test")
         {
             ShutdownMode=ShutdownMode.OnExplicitShutdown;
@@ -23,10 +39,12 @@ public partial class App : Application
             var failures = result.Failures;
             try
             {
+                text += Checks.TypographyChecks.Run();
                 text += Checks.UpdateChecks.Run();
                 text += await Checks.GitHubUpdateChecks.RunAsync();
                 text += await Checks.PackagingChecks.RunAsync();
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                text += Checks.StartupChecks.Run(e.Args.Contains("--capture"));
                 var main = new MainWindow();
                 var update = new Views.UpdateWindow(main.Model);
                 main.Show(); update.Show();
@@ -50,12 +68,16 @@ public partial class App : Application
         var window = new MainWindow();
         try{Services.LocalFiles.Log("应用启动：界面配置与日志入口已简化");}catch(IOException){}
         MainWindow = window;
-        window.Show();
+        // 启动时仅显示启动页，选择后关闭启动页再进入主界面；两个窗口互斥，不同时出现。
+        // 演示模式保持旧行为直接进主界面；启动页被直接关闭视为放弃，结束程序。
+        if(e.Args.Contains("--demo"))window.Show();
+        else if(new Views.StartupWindow(window.Model).ShowDialog()!=true)Shutdown();
+        else window.Show();
         var failedUpdate=Path.Combine(SettingsStore.Root,"Updates","last-install-failure.json");
         if(File.Exists(failedUpdate))try
         {
             using var failure=System.Text.Json.JsonDocument.Parse(File.ReadAllText(failedUpdate));
-            window.Model.Notice="上次更新未能完成，当前版本仍可继续使用："+failure.RootElement.GetProperty("Error").GetString();
+            window.Model.Notice="上次更新未能完成，当前版本仍可继续使用："+Services.UserMessage.FromText(failure.RootElement.GetProperty("Error").GetString());
             Services.LocalFiles.Log("安装更新失败："+window.Model.Notice);File.Delete(failedUpdate);
         }catch(Exception ex)when(ex is IOException or System.Text.Json.JsonException){}
         if(e.Args.Length==2&&e.Args[0]=="--update-ready")File.WriteAllText(e.Args[1],"ready");

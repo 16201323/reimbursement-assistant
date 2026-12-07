@@ -12,6 +12,7 @@ namespace Reimbursement.Desktop.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    public bool HistoryValidated { get; private set; }
     public bool IsDemo { get; }
     public ObservableCollection<ImportProblem> Issues { get; } = [];
     public AppSettings Settings { get; private set; } = new();
@@ -30,6 +31,7 @@ public sealed partial class MainViewModel
     private CancellationTokenSource? _operation, _previewOperation;
     private bool _shuttingDown;
     public event Action<string?>? ImportRequested;
+    public event Action<string,TimeSpan>? ExportCompleted;
     public event Action? AppendRequested, ExportRequested, IssuesChanged;
     public RelayCommand OpenFileCommand { get; private set; } = null!;
     public RelayCommand OpenFolderCommand { get; private set; } = null!;
@@ -40,7 +42,7 @@ public sealed partial class MainViewModel
     private string MonthKey => $"{Year:D4}-{Month:D2}";
     private void InitializeReal()
     {
-        try{Settings=SettingsStore.Load();}catch(Exception ex){Notice="配置读取失败，请检查公司配置："+ex.Message;LocalFiles.Log("读取配置",ex);}
+        try{Settings=SettingsStore.Load();}catch(Exception ex){Notice="配置读取失败，请检查公司配置。"+UserMessage.From(ex);LocalFiles.Log("读取配置",ex);}
         ReloadCompanies();ResetReal();
         OpenFileCommand=new(p=>OpenFile(p as InvoiceRow ?? SelectedInvoice,false));
         OpenFolderCommand=new(p=>OpenFile(p as InvoiceRow ?? SelectedInvoice,true));
@@ -57,7 +59,7 @@ public sealed partial class MainViewModel
     }
     private void ResetReal()
     {
-        _previewOperation?.Cancel();_taskDirectory=LocalFiles.NewTaskDirectory();_ownedTaskDirectories.Add(_taskDirectory);_historyFile="";
+        _previewOperation?.Cancel();_previewGeneration++;IsPreviewBusy=false;HistoryValidated=false;_taskDirectory=LocalFiles.NewTaskDirectory();_ownedTaskDirectories.Add(_taskDirectory);_historyFile="";
         foreach(var row in Invoices)row.PropertyChanged-=RowChanged;
         Invoices.Clear();Issues.Clear();_firstRows.Clear();_selected=null;_category="全部";_exported=false;IsAppend=false;IsBusy=false;_year=DateTime.Today.Year;_month=DateTime.Today.Month;
         PreviewImage=null;RuntimeStatus="等待导入发票";Notice="";LastExportPath=null;VisibleInvoices.Refresh();Refresh();
@@ -72,7 +74,8 @@ public sealed partial class MainViewModel
     {RuntimeStatus=total>0?$"{stage} {done}/{total}":$"{stage} · 已发现 {done} 个 PDF";IsIndeterminate=total==0;RuntimeProgress=total>0?done*100d/total:0;Refresh();}));
     public void Report(Exception ex,string? path=null)
     {
-        LocalFiles.Log("处理失败",ex);if(_shuttingDown)return;Notice=ex.Message;Issues.Add(new(path??"任务",ex.Message,path));IssuesChanged?.Invoke();
+        // 原始异常只写入日志，界面统一展示中文友好提示，避免英文系统错误直接抛给用户。
+        LocalFiles.Log("处理失败",ex);if(_shuttingDown)return;var message=UserMessage.From(ex);Notice=message;Issues.Add(new(path??"任务",message,path));IssuesChanged?.Invoke();
     }
     private static InvoiceRow From(Invoice? data,string path,string origin,string[] sources,string? error=null,bool historical=false,string? id=null) => new()
     {
@@ -113,7 +116,7 @@ public sealed partial class MainViewModel
         try
         {
             var found=await _worker.RunAsync(new("discover",_taskDirectory,Inputs:paths),_operation!.Token,WorkerProgress);
-            discovered=found.Files??[];foreach(var error in found.Errors??[])Issues.Add(error);
+            discovered=found.Files??[];foreach(var error in found.Errors??[])Issues.Add(error with {Message=UserMessage.FromText(error.Message)});
             for(;next<discovered.Count;next++)
             {
                 _operation.Token.ThrowIfCancellationRequested();var file=discovered[next];RuntimeStatus=$"识别 {next+1}/{discovered.Count}";IsIndeterminate=false;RuntimeProgress=next*100d/discovered.Count;Refresh();
@@ -124,7 +127,7 @@ public sealed partial class MainViewModel
                     var invoice=result.Invoices!.Single() with {SourceFiles=file.Sources};row=From(invoice,file.Path,file.Origin,file.Sources);
                 }
                 catch(OperationCanceledException){throw;}
-                catch(Exception ex){row=From(null,file.Path,file.Origin,file.Sources,ex.Message);Issues.Add(new(file.Origin,ex.Message,file.Path));LocalFiles.Log("识别失败",ex);}
+                catch(Exception ex){var message=UserMessage.From(ex);row=From(null,file.Path,file.Origin,file.Sources,message);Issues.Add(new(file.Origin,message,file.Path));LocalFiles.Log("识别失败",ex);}
                 AddRow(row);Revalidate();if(SelectedInvoice==null)SelectedInvoice=row;
             }
             Notice=$"已处理 {discovered.Count} 个 PDF；{ProblemCount} 张不可纳入。";End("导入完成");
@@ -145,11 +148,11 @@ public sealed partial class MainViewModel
             var updated=From(result.Invoices!.Single(),row.OriginalPath,row.Source,row.SourceFiles,id:row.RowId);
             var index=Invoices.IndexOf(row);row.PropertyChanged-=RowChanged;updated.PropertyChanged+=RowChanged;Invoices[index]=updated;Revalidate();if(wasEligible&&updated.IsEligible)updated.IsIncluded=wasIncluded;SelectedInvoice=updated;End("重新识别完成");
         }
-        catch(Exception ex){row.SetRetrying(false);row.SetState("识别失败",ex is OperationCanceledException?"已取消重新识别":ex.Message);if(ex is not OperationCanceledException)Report(ex,row.OriginalPath);End("重新识别结束");}
+        catch(Exception ex){row.SetRetrying(false);row.SetState("识别失败",ex is OperationCanceledException?"已取消重新识别":UserMessage.From(ex));if(ex is not OperationCanceledException)Report(ex,row.OriginalPath);End("重新识别结束");}
     }
     public async Task ReadHistoryAsync(string path)
     {
-        if(IsBusy)return;Begin("读取历史报销单");
+        if(IsBusy)return;HistoryValidated=false;Begin("读取历史报销单");
         try
         {
             var result=await _worker.RunAsync(new("history",_taskDirectory,File:path),_operation!.Token,WorkerProgress);
@@ -157,7 +160,7 @@ public sealed partial class MainViewModel
             foreach(var row in Invoices)row.PropertyChanged-=RowChanged;Invoices.Clear();_firstRows.Clear();Issues.Clear();
             _company=company.Name;_year=int.Parse(result.Month![..4]);_month=int.Parse(result.Month[5..]);IsAppend=true;_historyFile=path;
             foreach(var invoice in result.Invoices!)AddRow(From(invoice,invoice.Path,invoice.Origin,[],historical:true));
-            Revalidate();SelectedInvoice=Invoices.FirstOrDefault();Notice="历史原件及每日金额已校验；原报销单只读保留。";End("历史报销单已载入");
+            Revalidate();HistoryValidated=true;SelectedInvoice=Invoices.FirstOrDefault();Notice="历史原件及每日金额已校验；原报销单只读保留。";End("历史报销单已载入");
         }
         catch(Exception ex){Report(ex,path);End("历史报销单未载入");}
     }
@@ -168,12 +171,13 @@ public sealed partial class MainViewModel
         if(Invoices.Any(r=>r.OriginalPath!=null&&Path.GetFullPath(r.OriginalPath).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)) || IsAppend&&Path.GetFullPath(_historyFile).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase))
         {Report(new InvalidOperationException("不能覆盖原始发票或历史报销单，请另存为新文件"));return;}
         var selected=Invoices.Where(r=>r.IsIncluded).Select(r=>r.Data??throw new InvalidDataException("所选发票数据缺失")).ToList();
+        var exportWatch=System.Diagnostics.Stopwatch.StartNew();
         Begin("准备导出");string temp=Path.Combine(Path.GetDirectoryName(target)!,"."+Guid.NewGuid().ToString("N")+".xlsx");
         try
         {
-            await _worker.RunAsync(new("export",_taskDirectory,Source:IsAppend?_historyFile:LocalFiles.Template(),Target:temp,Month:MonthKey,Office:Settings.Office,Invoices:selected,NewWorkbook:!IsAppend),_operation!.Token,WorkerProgress);
+            await _worker.RunAsync(new("export",_taskDirectory,Source:IsAppend?_historyFile:LocalFiles.Template(),Target:temp,Month:MonthKey,Office:Settings.Office,Invoices:selected,NewWorkbook:!IsAppend,TypographySource:LocalFiles.Template()),_operation!.Token,WorkerProgress);
             File.Move(temp,target,true);LastExportPath=target;_exported=true;
-            Notice=$"已导出 {selected.Count} 张，合计 ¥{selected.Sum(i=>i.Amount):N2}，未纳入 {ExcludedCount} 张。";End("导出及原件核验完成");
+            Notice=$"已导出 {selected.Count} 张，合计 ¥{selected.Sum(i=>i.Amount):N2}，未纳入 {ExcludedCount} 张。";End("导出及原件核验完成");exportWatch.Stop();ExportCompleted?.Invoke(target,exportWatch.Elapsed);
         }
         catch(Exception ex){Report(ex);End(ex is OperationCanceledException?"已取消导出，原有文件未改动":"导出失败，未发布结果文件");}
         finally{if(File.Exists(temp))try{File.Delete(temp);}catch(IOException){}}
@@ -191,7 +195,7 @@ public sealed partial class MainViewModel
             var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.UriSource=new Uri(result.PreviewPath!);image.EndInit();image.Freeze();PreviewImage=image;Notify(nameof(PreviewImage));PreviewMessage="";
         }
         catch(OperationCanceledException){}
-        catch(Exception ex){if(generation==_previewGeneration){PreviewMessage="预览失败："+ex.Message;LocalFiles.Log("预览失败",ex);}}
+        catch(Exception ex){if(generation==_previewGeneration){PreviewMessage="预览失败："+UserMessage.From(ex);LocalFiles.Log("预览失败",ex);}}
         finally{if(generation==_previewGeneration){IsPreviewBusy=false;Refresh();}}
     }
     private void OpenFile(InvoiceRow? row,bool folder){try{LocalFiles.Open(row?.OriginalPath,folder);}catch(Exception ex){Report(ex,row?.OriginalPath);}}

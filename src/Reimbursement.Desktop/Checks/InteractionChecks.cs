@@ -11,7 +11,7 @@ internal static class InteractionChecks
         var files=Services.NativeImportDialog.CreateFileDialog();var folders=Services.NativeImportDialog.CreateFolderDialog();
         if(!files.Multiselect||!folders.Multiselect||files.Filter.Contains("7z"))throw new InvalidOperationException("原生文件/文件夹导入配置错误");
         var row=new Models.InvoiceRow{FileName="test",InvoiceNumber="DEMO",Category="其他费用",Buyer="test",Date=DateTime.Today,DateSource="test",Amount=1185000m,Status="非本月",Explanation="test"};
-        if(!row.IsBlocked||!row.KeyInformation.Contains("1,185,000.00")||row.InformationColor!="#172B40")throw new InvalidOperationException("关键信息金额或异常标记错误");
+        if(!row.IsBlocked||!row.KeyInformation.Contains("1,185,000.00")||row.InformationColor!="#EAF1F7")throw new InvalidOperationException("关键信息金额或异常标记错误");
         if(!owner.Model.SummaryText.Contains("可纳入"))throw new InvalidOperationException("缺少可纳入统计");
         var preview=(Views.InvoicePreview)owner.FindName("PreviewPanel");var toggle=(System.Windows.Controls.Primitives.ToggleButton)preview.FindName("DetailsToggle");
         var viewport=(ScrollViewer)preview.FindName("PreviewScroll");

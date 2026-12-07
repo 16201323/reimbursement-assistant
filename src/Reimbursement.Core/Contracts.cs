@@ -11,7 +11,7 @@ public record CompanyProfile(string Name, string TaxNumber, string Address = "",
 public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs = null, string? File = null,
     int Page = 1, string? Source = null, string? Target = null, string? Month = null,
     string Office = "auto", List<Invoice>? Invoices = null, bool NewWorkbook = true,
-    int ParentProcessId = 0, string? ExpectedHash = null);
+    int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null);
 public record ImportProblem(string Origin, string Message, string? Path = null);
 public record DiscoveredFile(string Path, string Origin, string[] Sources);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,

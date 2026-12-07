@@ -119,7 +119,9 @@ internal static class WorkerOperations
                         catch(Exception ex){errors.Add(new(entry.Origin+" → "+originalName,ex.Message,entry.Path));}
                     }
                 }
-                else errors.Add(new(entry.Origin,"已跳过：仅支持 PDF 和 ZIP/RAR/7z/TAR/GZip/BZip2/XZ 等压缩包",entry.Path));
+                // 非 PDF 且非压缩包的文件直接静默跳过：导入文件夹/压缩包中夹杂图片、Word 等无关文件属正常情况，
+                // 不应作为"读取与识别异常"写入异常列表弹窗打扰用户（按需求确认后移除原"已跳过"报错）。
+                // 若导入后一个 PDF 都没发现，主界面状态栏会显示"已处理 0 个 PDF"，用户仍可据此察觉导入无效。
             }
             catch(Exception ex){errors.Add(new(entry.Origin,ex.Message,entry.Path));}
         }
@@ -139,7 +141,7 @@ internal static class WorkerOperations
         var kind=r.Office;
         if(kind=="auto")kind=Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"CLSID\{00024500-0000-0000-C000-000000000046}\LocalServer32") is not null?"excel":"wps";
         if(kind is not ("excel" or "wps"))throw new InvalidDataException("办公软件设置无效");
-        var job=new OfficeJob(kind,r.Source!,r.Target!,r.Month!,all,all.Select(i=>i.Identity).ToList(),assets,r.NewWorkbook);
+        var job=new OfficeJob(kind,r.Source!,r.Target!,r.Month!,all,all.Select(i=>i.Identity).ToList(),assets,r.NewWorkbook,TypographySource:r.TypographySource);
         Program.Progress("生成报销单",0,all.Count);Office.Export(job);
         Program.Progress("回读核验",all.Count,all.Count);WorkbookVerifier.Check(job);
         return new(Target:r.Target);
