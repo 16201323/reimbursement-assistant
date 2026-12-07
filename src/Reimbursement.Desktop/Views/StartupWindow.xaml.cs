@@ -35,4 +35,12 @@ public partial class StartupWindow : Wpf.Ui.Controls.FluentWindow
     }
     private void Continue_Click(object sender,RoutedEventArgs e)
     {if(!_model.IsBusy&&_model.HistoryValidated){_model.LockTask();DialogResult=true;}}
+
+    // 启动页「关于与更新」按钮：与主窗口共用 UpdateWindow，已打开则激活，避免重复弹窗
+    private UpdateWindow? _updateWindow;
+    private void Update_Click(object sender,RoutedEventArgs e)
+    {
+        if(_updateWindow is { IsVisible:true }){_updateWindow.Activate();return;}
+        _updateWindow=new(_model);AppDialog.Own(this,_updateWindow);_updateWindow.Show();
+    }
 }

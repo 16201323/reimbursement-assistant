@@ -8,7 +8,11 @@
   <ui:TitleBar Title="报销单批量代填助手" FontSize="13"><ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/App.ico"/></ui:TitleBar.Icon></ui:TitleBar>
   <Grid Grid.Row="1" Margin="36,10,36,24">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <StackPanel Margin="0,4,0,20"><TextBlock Text="开始整理报销单" FontSize="27" FontWeight="SemiBold"/><TextBlock Text="新建一份报销单，或接着整理已有报销单。" Style="{StaticResource Caption}" Margin="0,6,0,0"/></StackPanel>
+   <!-- 顶部标题区：左侧标题，右侧放「关于与更新」按钮，与主窗口入口保持一致，启动页即可检查更新 -->
+   <Grid Margin="0,4,0,20"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <StackPanel><TextBlock Text="开始整理报销单" FontSize="27" FontWeight="SemiBold"/><TextBlock Text="新建一份报销单，或接着整理已有报销单。" Style="{StaticResource Caption}" Margin="0,6,0,0"/></StackPanel>
+   <ui:Button Grid.Column="1" Content="关于与更新" Icon="{ui:SymbolIcon ArrowSync24}" Click="Update_Click" AutomationProperties.AutomationId="CheckUpdates" VerticalAlignment="Center" Margin="12,0,0,0"/>
+   </Grid>
    <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
    <!-- 新建卡片：标题带图标底座，底部按钮带箭头 -->
    <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="24"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
