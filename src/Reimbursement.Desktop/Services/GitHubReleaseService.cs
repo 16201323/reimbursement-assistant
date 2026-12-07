@@ -20,25 +20,24 @@ internal static class GitHubReleaseService
     internal static async Task<ReleaseManifest?> LatestAsync(HttpClient client,AppSettings settings,CancellationToken token=default)
     {
         ValidateRepository(settings.UpdateRepository);
-        using var response=await UpdateTransport.GetAsync(client,new Uri($"https://api.github.com/repos/{settings.UpdateRepository}/releases/latest"),token);
-        if(response.StatusCode==HttpStatusCode.NotFound)return null;
-        response.EnsureSuccessStatusCode();
-        using var document=JsonDocument.Parse(await UpdateTransport.ReadJsonAsync(response,token));var root=document.RootElement;
-        if(!IsStableRelease(root))return null;
-        var version=root.GetProperty("tag_name").GetString()!.TrimStart('v');
-        var assets=root.GetProperty("assets").EnumerateArray().Where(a=>a.GetProperty("state").GetString()=="uploaded").ToArray();
-        var manifestAsset=assets.Where(a=>a.GetProperty("name").GetString()=="update-manifest.json").ToArray();
-        if(manifestAsset.Length!=1)throw new InvalidDataException("正式版缺少唯一的签名更新清单，请维护者补齐");
-        var manifestUri=new Uri(manifestAsset[0].GetProperty("browser_download_url").GetString()!);
-        ValidateAssetUri(manifestUri,settings.UpdateRepository);
-        using var manifestResponse=await UpdateTransport.GetAsync(client,manifestUri,token);manifestResponse.EnsureSuccessStatusCode();
+        // 不走 api.github.com：匿名接口每 IP 每小时仅 60 次配额，国内共享出口极易被 403 限流，
+        // 导致“检查更新”整步失败。改用 GitHub 免配额的 latest 资产端点：
+        //   https://github.com/{repo}/releases/latest/download/{asset}
+        // 该端点会自动重定向到最新【非草稿、非预发布】release 的同名资产，不消耗 API 配额。
+        // 重定向链（github.com → github.com/releases/download/vX → release-assets.githubusercontent.com）
+        // 均在 UpdateTransport.IsTrusted 白名单内，安全性与此前一致。
+        var manifestUri=new Uri($"https://github.com/{settings.UpdateRepository}/releases/latest/download/update-manifest.json");
+        using var manifestResponse=await UpdateTransport.GetAsync(client,manifestUri,token);
+        // 仓库尚无正式版（latest 不存在或该 release 缺少清单资产）时 GitHub 返回 404，此时不误报更新。
+        if(manifestResponse.StatusCode==HttpStatusCode.NotFound)return null;
+        manifestResponse.EnsureSuccessStatusCode();
         var manifest=JsonSerializer.Deserialize<ReleaseManifest>(await UpdateTransport.ReadJsonAsync(manifestResponse,token),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InvalidDataException("更新清单为空");
         UpdateViewModel.VerifyRelease(manifest,settings.UpdatePublicKeyPem);
-        if(manifest.Version!=version)throw new InvalidDataException("正式版标签与签名清单版本不一致");
-        ValidateAssetUri(new Uri(manifest.Url),settings.UpdateRepository);
-        var executable=assets.Where(a=>a.GetProperty("browser_download_url").GetString()==manifest.Url&&a.GetProperty("name").GetString()!.EndsWith("-win-x64.exe",StringComparison.OrdinalIgnoreCase)).ToArray();
-        if(executable.Length!=1)throw new InvalidDataException("正式版缺少对应的 Windows x64 安装包");
-        if(executable[0].TryGetProperty("digest",out var digest)&&digest.ValueKind==JsonValueKind.String&&digest.GetString() is {Length:>0} hash&&!hash.Equals("sha256:"+manifest.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("GitHub 资产摘要与签名清单不一致");
+        // 下载地址必须属于本仓库；并校验清单自洽：URL 中的版本号应与签名清单版本一致，
+        // 防止被替换成指向旧版本的有效签名清单。
+        var assetUri=new Uri(manifest.Url);
+        ValidateAssetUri(assetUri,settings.UpdateRepository);
+        if(!assetUri.AbsolutePath.Contains($"/releases/download/v{manifest.Version}/",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("签名清单的下载地址与版本不一致");
         return manifest;
     }
     private static void ValidateAssetUri(Uri uri,string repository)
