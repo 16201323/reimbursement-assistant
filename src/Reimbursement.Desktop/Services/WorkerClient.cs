@@ -80,7 +80,12 @@ public sealed class WorkerClient
             }
             await exit;await read;
             var result=JsonSerializer.Deserialize<WorkerResult>(await File.ReadAllTextAsync(job+".result.json",token))!;
-            if(process.ExitCode!=0||result.Error!=null)throw new InvalidDataException(result.Error??"处理进程异常退出");
+            if(process.ExitCode!=0||result.Error!=null)
+            {
+                var details=await errors;
+                LocalFiles.Log("工作进程失败："+request.Mode,new InvalidDataException(string.IsNullOrWhiteSpace(details)?result.Error:details));
+                throw new InvalidDataException(result.Error??"处理进程异常退出");
+            }
             return result;
         }
         catch

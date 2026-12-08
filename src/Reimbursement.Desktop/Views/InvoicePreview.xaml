@@ -37,7 +37,7 @@
      <TextBox Text="{Binding SelectedInvoice.Explanation, Mode=OneWay}" Style="{StaticResource ReadOnlyValue}" Foreground="{Binding SelectedInvoice.InformationHeaderColor}" FontWeight="SemiBold" Visibility="{Binding SelectedInvoice.IsBlocked, Converter={StaticResource BoolVisibility}}"/>
      <ui:Button Content="定位首张发票" Command="{Binding LocateFirstCommand}" Visibility="{Binding SelectedInvoice.IsDuplicate, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left" Margin="0,6"/>
      <TextBox Text="{Binding SelectedInvoice.KeyInformation, Mode=OneWay}" Style="{StaticResource ReadOnlyValue}" Foreground="{Binding SelectedInvoice.InformationColor}" Margin="0,8,0,0"/>
-     <Button Content="手动纠正" Click="Correct_Click" IsEnabled="{Binding CanCorrect}" Style="{StaticResource DialogSecondaryButton}" HorizontalAlignment="Left" Margin="0,10,0,4" ToolTip="异常票可纠正字段；正常住宿票可确认入住日期。历史票不可修改。" AutomationProperties.Name="手动纠正"/>
+     <Button Content="手动纠正" Click="Correct_Click" IsEnabled="{Binding CanCorrect}" Style="{StaticResource DialogSecondaryButton}" HorizontalAlignment="Left" Margin="0,10,0,4" ToolTip="{Binding CorrectionHint}" AutomationProperties.Name="手动纠正"/>
      <views:InvoiceCorrectionEditor x:Name="CorrectionEditor" DataContext="{Binding CorrectionForm}" Visibility="{Binding DataContext.IsCorrecting, RelativeSource={RelativeSource AncestorType={x:Type views:InvoicePreview}}, Converter={StaticResource BoolVisibility}}"/>
     </StackPanel></ScrollViewer>
     </Grid>

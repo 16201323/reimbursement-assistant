@@ -4,8 +4,11 @@ namespace Reimbursement.Desktop.Models;
 
 public sealed class InvoiceRow : ObservableObject
 {
+    public string Purpose { get; init; } = InvoicePurposes.Monthly;
     public string RowId { get; init; } = Guid.NewGuid().ToString("N");
     public Invoice? Data { get; init; }
+    public string PdfSha256 { get; init; } = "";
+    public string RecognitionError { get; init; } = "";
     public string? OriginalPath { get; init; }
     public string[] SourceFiles { get; init; } = [];
     public string? FirstRowId { get; set; }

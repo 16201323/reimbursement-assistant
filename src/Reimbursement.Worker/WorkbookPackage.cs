@@ -153,7 +153,23 @@ internal static class WorkbookPackage
         {var r=Address(m.Groups[2].Value+m.Groups[4].Value);return m.Groups[1].Value+Column(r.Col+(m.Groups[1].Value=="$"?0:b.Col-a.Col))+m.Groups[3].Value+(r.Row+(m.Groups[3].Value=="$"?0:b.Row-a.Row));});
     }
 
-    public static void PreserveUntouchedSheet(string source,string target)
+    public static void FreezeHeader(string target)
+    {
+        var package=Read(target);var part=SheetPart(package,"已开票");var xml=Xml(package[part]);
+        var views=xml.Root!.Element(M+"sheetViews");
+        if(views==null){views=new XElement(M+"sheetViews",new XElement(M+"sheetView",new XAttribute("workbookViewId",0)));var dimension=xml.Root.Element(M+"dimension");if(dimension!=null)dimension.AddAfterSelf(views);else xml.Root.AddFirst(views);}
+        foreach(var view in views.Elements(M+"sheetView"))
+        {
+            view.Elements(M+"pane").Remove();view.Elements(M+"selection").Remove();
+            view.AddFirst(new XElement(M+"pane",new XAttribute("ySplit",1),new XAttribute("topLeftCell","A2"),new XAttribute("activePane","bottomLeft"),new XAttribute("state","frozen")),
+                new XElement(M+"selection",new XAttribute("pane","bottomLeft"),new XAttribute("activeCell","A2"),new XAttribute("sqref","A2")));
+        }
+        using(var stream=new MemoryStream()){xml.Save(stream);package[part]=stream.ToArray();}
+        var temp=target+"."+Guid.NewGuid()+".views";
+        try{using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in package){using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}File.Move(temp,target,true);}
+        finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    public static void PreserveUntouchedSheet(string source,string target,bool retainOtherSheet=true)
     {
         var original=Read(source);var saved=Read(target);var before=Xml(original["xl/styles.xml"]);var after=Xml(saved["xl/styles.xml"]);
         // Office normalizes untouched column widths and renumbers styles on SaveAs.
@@ -190,7 +206,7 @@ internal static class WorkbookPackage
         }
         var bases=Merge("cellStyleXfs",Rebase);
         var styles=Merge("cellXfs",x=>{Rebase(x);if(x.Attribute("xfId")!=null)x.SetAttributeValue("xfId",bases[int.Parse(x.Attribute("xfId")!.Value)]);return x;});
-        var sourceStrings=original.ContainsKey("xl/sharedStrings.xml")?Xml(original["xl/sharedStrings.xml"]):new XDocument(new XElement(M+"sst"));
+        var sourceStrings=retainOtherSheet&&original.ContainsKey("xl/sharedStrings.xml")?Xml(original["xl/sharedStrings.xml"]):new XDocument(new XElement(M+"sst"));
         var targetStrings=saved.ContainsKey("xl/sharedStrings.xml")?Xml(saved["xl/sharedStrings.xml"]):new XDocument(new XElement(M+"sst"));
         var stringMap=new List<int>();
         foreach(var item in targetStrings.Root!.Elements())
@@ -205,6 +221,8 @@ internal static class WorkbookPackage
         }
         void Put(string name,XDocument xml){using var ms=new MemoryStream();xml.Save(ms);saved[name]=ms.ToArray();}
         Put("xl/styles.xml",before);Put("xl/sharedStrings.xml",sourceStrings);Put(activePart,active);
+        if(retainOtherSheet)
+        {
         var sourcePart=SheetPart(original,"未开票");var targetPart=SheetPart(saved,"未开票");saved[targetPart]=original[sourcePart];
         // 为未开票页克隆独立资源关系图；使用不冲突的新路径，避免覆盖已开票页的图片或对象。
         var types=Xml(saved["[Content_Types].xml"]);var originalTypes=Xml(original["[Content_Types].xml"]);
@@ -233,6 +251,7 @@ internal static class WorkbookPackage
         foreach(var definition in originalTypes.Root!.Elements().Where(x=>x.Name.LocalName=="Default"))
             if(!types.Root!.Elements().Any(x=>x.Name.LocalName=="Default"&&(string?)x.Attribute("Extension")== (string?)definition.Attribute("Extension")))types.Root.Add(new XElement(definition));
         CloneRelations(sourcePart,targetPart);Put("[Content_Types].xml",types);
+        }
         var temp=target+".preserving";if(File.Exists(temp))File.Delete(temp);
         using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var item in saved){using var s=zip.CreateEntry(item.Key,CompressionLevel.Optimal).Open();s.Write(item.Value);}
         File.Move(temp,target,true);

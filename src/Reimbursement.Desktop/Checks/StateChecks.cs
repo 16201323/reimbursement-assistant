@@ -49,7 +49,10 @@ internal static class StateChecks
         Check("导出按钮按模式显示", () => { dynamic vm=create(); Expect(vm.ExportButtonText=="导出报销单","新建文案错误"); vm.LoadScenario("追加模式"); Expect(vm.ExportButtonText=="导出新版本","追加文案错误"); });
         Check("下载更新时禁止返回与重启", () => { dynamic vm=create(); vm.Update.Check("发现新版");vm.Update.Tick();vm.Update.BeginDownload();Expect(!vm.CanNavigateAway,"下载期间可导航");vm.Update.CancelDownload();Expect(vm.CanNavigateAway,"取消后没有解锁"); });
         Check("空任务锁定后属性不可绕过", () => { dynamic vm=create();vm.LoadScenario("空列表");vm.LockTask();var year=vm.Year;var company=vm.Company;vm.Year=year+1;vm.Company="另一家公司（演示）";Expect(vm.Year==year&&vm.Company==company,"只读信息可绕过"); });
-        output.AppendLine($"RESULT: {26 - failures}/26 passed");
+        Check("替票页签筛选与全选不影响月度票", () => { dynamic vm=create(); var amount=vm.TotalAmount; vm.ActivePurpose="Substitute"; Expect(vm.VisibleInvoices.IsEmpty,"替票列表混入月度票"); vm.ClearSelection(); Expect(vm.TotalAmount==amount,"清空替票选择改变月度票"); vm.ActivePurpose="Monthly"; Expect(!vm.VisibleInvoices.IsEmpty,"月度列表未恢复"); });
+        Check("单侧空提醒按导出集合判断", () => { dynamic vm=create(); Expect(vm.EmptySideWarning.Contains("公司替票"),"未提醒替票为空"); vm.ClearSelection(); Expect(!vm.CanExport,"全空仍允许导出"); });
+        Check("用途切换保持金额及当前行", () => { dynamic vm=create(); var row=vm.SelectedInvoice; var amount=vm.TotalAmount; vm.ActivePurpose="Substitute"; Expect(vm.SelectedInvoice==null&&vm.TotalAmount==amount,"切换污染预览或金额"); vm.ActivePurpose="Monthly"; Expect(vm.SelectedInvoice==row,"未恢复原选中行"); });
+        output.AppendLine($"RESULT: {29 - failures}/29 passed");
         return (failures, output.ToString());
     }
 }

@@ -25,6 +25,36 @@ public partial class App : Application
             catch (Exception ex) { File.WriteAllText(Path.Combine(e.Args[2], "ui-checks.txt"), ex.ToString()); Shutdown(1); }
             return;
         }
+        if(e.Args.Length==4 && e.Args[0]=="--export-dialog-test")
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;Directory.CreateDirectory(e.Args[3]);
+            try{await Checks.ExportDialogChecks.RunAsync(e.Args[1],e.Args[2],e.Args[3]);Shutdown(0);}
+            catch(Exception ex){File.AppendAllText(Path.Combine(e.Args[3],"dialogs.txt"),ex.ToString());Shutdown(1);}return;
+        }
+        if(e.Args.Length==4 && e.Args[0]=="--export-notification-test")
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;Directory.CreateDirectory(e.Args[3]);
+            try{await Checks.ExportNotificationChecks.RunAsync(e.Args[1],e.Args[2],e.Args[3]);Shutdown(0);}
+            catch(Exception ex){File.AppendAllText(Path.Combine(e.Args[3],"notification-checks.txt"),ex.ToString());Shutdown(1);}return;
+        }
+        if(e.Args.Length==3 && e.Args[0]=="--dedup-test")
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;Directory.CreateDirectory(e.Args[2]);
+            try{await Checks.DeduplicationChecks.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}
+            catch(Exception ex){File.AppendAllText(Path.Combine(e.Args[2],"dedup-checks.txt"),ex.ToString());Shutdown(1);}return;
+        }
+        if(e.Args.Length==3 && e.Args[0]=="--preview-performance")
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;Directory.CreateDirectory(e.Args[2]);
+            try{await Checks.PreviewPerformanceChecks.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}
+            catch(Exception ex){File.AppendAllText(Path.Combine(e.Args[2],"preview-performance.txt"),ex.ToString());Shutdown(1);}return;
+        }
+        if(e.Args.Length==4 && e.Args[0]=="--substitute-test")
+        {
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;Directory.CreateDirectory(e.Args[3]);
+            try {File.WriteAllText(Path.Combine(e.Args[3],"ui-checks.txt"),await Checks.SubstituteChecks.RunAsync(e.Args[1],e.Args[2],e.Args[3]));Shutdown(0);}
+            catch(Exception ex){File.WriteAllText(Path.Combine(e.Args[3],"ui-checks.txt"),ex.ToString());Shutdown(1);}return;
+        }
         if(e.Args.Contains("--state-only"))
         {
             ShutdownMode=ShutdownMode.OnExplicitShutdown;

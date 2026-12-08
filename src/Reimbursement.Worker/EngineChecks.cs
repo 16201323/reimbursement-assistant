@@ -19,12 +19,12 @@ internal static class EngineChecks
         SelfTests.Assert(BusinessRules.MoneyEquals(0.605m,0.61m),"半分进位 AwayFromZero");
         SelfTests.Assert(invoice with { Code="123456789012" } != invoice,"传统发票代码参与身份");
         var path=Path.Combine(request.WorkDirectory,"settings-test.json");SettingsStore.Save(new AppSettings(),path);
-        SelfTests.Assert(SettingsStore.Load(path).Companies.Count==2,"配置保存回读及两家预置公司");
+        SelfTests.Assert(SettingsStore.Load(path).Companies.Count==1,"配置保存回读及唯一预置公司");
         var legacy=Path.Combine(request.WorkDirectory,"legacy-settings.json");
         SettingsStore.Save(new AppSettings{Companies=[new("用户修改名称","91340102MAKN8GLW7H",Address:"用户修改地址")],Office="wps"},legacy);
         var merged=SettingsStore.Load(legacy);
-        SelfTests.Assert(merged.Companies.Count==2&&merged.Companies[0].Name=="合肥诚纬科技有限公司"&&merged.Office=="wps","公司以预置配置为准、办公软件偏好保留");
-        SelfTests.Assert(merged.Companies.Single(c=>c.TaxNumber=="12100000858260583P").Name=="中国直升机设计研究所","新增公司名称及税号");
+        SelfTests.Assert(merged.Companies.Count==1&&merged.Companies[0].Name=="合肥诚纬科技有限公司"&&merged.Office=="wps","公司以预置配置为准、办公软件偏好保留");
+        SelfTests.Assert(!merged.Companies.Any(c=>c.Name=="中国直升机设计研究所"),"已删除公司不从旧配置恢复");
         return new(Target:"14 项业务/配置检查通过");
     }
 }

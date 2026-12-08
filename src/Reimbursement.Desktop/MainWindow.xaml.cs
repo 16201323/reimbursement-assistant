@@ -15,6 +15,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private Views.UpdateWindow? _updateWindow;
     private bool _allowClose;
     private bool _correctionSwitchDialogOpen;
+    private DispatcherOperation? _pendingIssuesDialog;
     public MainWindow()
     {
         InitializeComponent(); DataContext = Model;
@@ -39,8 +40,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Model.ImportRequested += ImportRequested;
         Model.AppendRequested += AppendRequested;
         Model.ExportRequested += ExportRequested;
+        Model.ExportStarted += () => { _pendingIssuesDialog?.Abort();_pendingIssuesDialog=null;_errorsWindow?.Close(); };
         Model.ExportCompleted += (path,elapsed)=>{ new Views.ExportCompletedWindow(path,elapsed){Owner=this}.ShowDialog(); ReactivateOwner(); };
-        Model.IssuesChanged += () => { if(IsVisible)Dispatcher.BeginInvoke(new Action(()=>Errors_Click(this,new RoutedEventArgs()))); };
+        Model.ExportFailed += message => Views.AppDialog.Show(this,message,"报销单导出失败",MessageBoxButton.OK,MessageBoxImage.Error);
+        Model.IssuesChanged += () => { if(!IsVisible)return;_pendingIssuesDialog?.Abort();_pendingIssuesDialog=Dispatcher.BeginInvoke(new Action(()=>{_pendingIssuesDialog=null;Errors_Click(this,new RoutedEventArgs());})); };
 
         _timer.Tick += (_, _) => Model.Tick();
         Closed += (_, _) => { _timer.Stop(); Model.Stop(); _updateWindow?.Close(); };
@@ -138,6 +141,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     private async void ExportRequested()
     {
+        if(!Model.CanExport)return;
+        if(Model.EmptySideWarning.Length>0 && Views.AppDialog.Show(this,Model.EmptySideWarning+"\n是否确认无须填写并继续导出？","请检查报销内容",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
         // 导出新版本（追加模式）时在文件名后追加时间戳，避免覆盖既有文件；新建模式保持原名。
         var baseName=$"报销单_{Model.Year:D4}{Model.Month:D2}";
         var fileName=Model.IsAppend?$"{baseName}_{DateTime.Now:yyyyMMddHHmm}.xlsx":$"{baseName}.xlsx";

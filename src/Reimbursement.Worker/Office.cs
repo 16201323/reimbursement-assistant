@@ -11,6 +11,8 @@ internal static class Office
     static readonly string[] Categories=["住宿费","车辆费","交通票据","其他费用"];
     public static object Export(OfficeJob job)
     {
+        var monthly=job.All.Where(i=>i.Purpose==InvoicePurposes.Monthly).ToList();
+        var substitutes=job.All.Where(i=>i.Purpose==InvoicePurposes.Substitute).OrderBy(i=>i.Identity,StringComparer.Ordinal).ToArray();
         var watch=Stopwatch.StartNew();var existingPids=Process.GetProcesses().Select(p=>p.Id).ToHashSet();
         var clsid=new Guid(job.Kind=="excel"?"00024500-0000-0000-C000-000000000046":"45540001-5750-5300-4B49-4E47534F4655");
         CoCreateInstance(clsid,IntPtr.Zero,4u|(job.Kind=="excel"?0x80000u:0x40000u),new Guid("00020400-0000-0000-C000-000000000046"),out var instance);
@@ -24,10 +26,11 @@ internal static class Office
             Console.WriteLine(JsonSerializer.Serialize(new{type="office",pid=officePid,started=officeStarted,owned=officePid!=0&&!existingPids.Contains((int)officePid)}));
             if(officePid!=0&&!existingPids.Contains((int)officePid))Program.OwnedOffice[(int)officePid]=officeStarted;
             book=app.Workbooks.Open(Path.GetFullPath(job.Source),0,true);dynamic s=book.Worksheets["已开票"];
+            if(!job.SaveOnly)for(int i=(int)book.Sheets.Count;i>=1;i--)if(Convert.ToString(book.Sheets[i].Name)!="已开票")book.Sheets[i].Delete();
             if(job.SaveOnly)
             {
                 int objectCount=s.OLEObjects().Count;book.SaveAs(Path.GetFullPath(job.Target),51);book.Close(false);book=null;
-                WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target);
+                WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target,retainOtherSheet:job.SaveOnly);
                 return new{job.Kind,job.Target,count=objectCount,saveOnly=true,totalSeconds=watch.Elapsed.TotalSeconds};
             }
             if(!Convert.ToString(s.Cells[1,1].Value2)!.Contains("时间")||!Convert.ToString(s.Cells[1,2].Value2)!.Contains("住宿"))
@@ -45,6 +48,13 @@ internal static class Office
             if(days<previousDays)s.Rows[$"{days+2}:{previousDays+1}"].Delete();
             for(int day=1;day<=days;day++){s.Cells[day+1,1].Value2=month.AddDays(day-1).ToOADate();s.Cells[day+1,1].NumberFormat="yyyymmdd";}
             s.Cells[days+2,1].Value2="总计";
+            s.Range[$"A{days+3}:F{days+4}"].Interior.Pattern=-4142;
+            s.Cells[days+3,5].Value2="新开票";
+            s.Cells[days+3,6].Value2=(double)substitutes.Sum(i=>i.Amount);
+            s.Cells[days+4,5].Value2="应发";
+            s.Cells[days+4,6].Formula=$"=SUM(F{days+2}:F{days+3})";
+            s.Range[$"F{days+3}:F{days+4}"].NumberFormat="0.00";
+            s.Rows[days+3].RowHeight=80;s.Rows[days+4].RowHeight=40;
             var starts=new int[4];var sizes=new int[4];var headers=new string[4];int next=7;
             for(int i=0;i<4;i++)
             {
@@ -54,12 +64,13 @@ internal static class Office
             int noteColumn=next;if(!Convert.ToString(s.Cells[1,noteColumn].Value2)!.Contains("备注"))throw new InvalidDataException("备注表头未找到");
             if(job.SetTestNote){s.Cells[2,noteColumn].Value2="技术验证备注：首日保留";s.Cells[2,noteColumn].Font.Bold=true;s.Cells[days+2,noteColumn].Value2="技术验证备注：总计保留";}
             var noteBefore=new List<(int Row,string Value,string Bold)>();
-            for(int row=2;row<=days+2;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",Convert.ToString(s.Cells[row,noteColumn].Font.Bold)??""));
+            for(int row=2;row<=days+4;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",Convert.ToString(s.Cells[row,noteColumn].Font.Bold)??""));
             for(int i=0;i<4;i++)s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]].UnMerge();
             int addedColumns=0;
             for(int i=0;i<4;i++)
             {
-                int needed=job.All.Where(x=>x.Category==Categories[i]).GroupBy(x=>x.Date).Select(x=>x.Count()).DefaultIfEmpty(0).Max();
+                int needed=monthly.Where(x=>x.Category==Categories[i]).GroupBy(x=>x.Date).Select(x=>x.Count()).DefaultIfEmpty(0).Max();
+                if(i==3)needed=Math.Max(needed,substitutes.Length-(sizes[0]+sizes[1]+sizes[2]));
                 if(needed>sizes[i])
                 {
                     int delta=needed-sizes[i],at=starts[i]+sizes[i];
@@ -74,8 +85,11 @@ internal static class Office
             foreach(var note in noteBefore)
                 if((Convert.ToString(s.Cells[note.Row,noteColumn].Formula)??"")!=note.Value||(Convert.ToString(s.Cells[note.Row,noteColumn].Font.Bold)??"")!=note.Bold)
                     throw new InvalidDataException("扩列后备注内容/公式/粗体变化");
+            s.Range[s.Cells[days+3,7],s.Cells[days+3,noteColumn-1]].UnMerge();
+            s.Range[s.Cells[days+3,7],s.Cells[days+3,noteColumn-1]].ClearContents();
+            s.Cells[days+3,noteColumn].WrapText=true;
             s.Range[$"B2:E{days+1}"].ClearContents();
-            foreach(var group in job.All.GroupBy(x=>(x.Date,x.Category)))
+            foreach(var group in monthly.GroupBy(x=>(x.Date,x.Category)))
             {
                 var date=DateTime.ParseExact(group.Key.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
                 if(date.Year!=month.Year||date.Month!=month.Month)throw new InvalidDataException("非本月发票不可导出");
@@ -92,7 +106,7 @@ internal static class Office
             for (int i=(int)priorObjects.Count;i>=1;i--) priorObjects.Item(i).Delete();
             foreach(var invoice in job.All)
             {
-                dynamic objects=s.OLEObjects();dynamic cell=s.Cells[DateTime.Parse(invoice.Date).Day+1,starts[Array.IndexOf(Categories,invoice.Category)]];
+                dynamic objects=s.OLEObjects();dynamic cell=s.Cells[InvoiceLayout.Row(invoice,days),invoice.Purpose==InvoicePurposes.Substitute?7:starts[Array.IndexOf(Categories,invoice.Category)]];
                 dynamic obj=objects.Add(Type.Missing,invoice.Path,false,true,Type.Missing,Type.Missing,"PDF "+invoice.Identity,(double)cell.Left,(double)cell.Top,85d,41d);
                 obj.Name="PDF_"+invoice.Identity;
             }
@@ -103,25 +117,26 @@ internal static class Office
             {
                 dynamic obj=allObjects.Item(i);string name=obj.Name;
                 var invoice=job.All.Single(x=>name=="PDF_"+x.Identity);int groupIndex=Array.IndexOf(Categories,invoice.Category);
-                var siblings=job.All.Where(x=>x.Date==invoice.Date&&x.Category==invoice.Category).OrderBy(x=>x.Identity,StringComparer.Ordinal).ToArray();
-                int offset=Array.FindIndex(siblings,x=>x.Identity==invoice.Identity);dynamic cell=s.Cells[DateTime.Parse(invoice.Date).Day+1,starts[groupIndex]+offset];
+                var siblings=invoice.Purpose==InvoicePurposes.Substitute?substitutes:monthly.Where(x=>x.Date==invoice.Date&&x.Category==invoice.Category).OrderBy(x=>x.Identity,StringComparer.Ordinal).ToArray();
+                int offset=Array.FindIndex(siblings,x=>x.Identity==invoice.Identity);dynamic cell=s.Cells[InvoiceLayout.Row(invoice,days),(invoice.Purpose==InvoicePurposes.Substitute?7:starts[groupIndex])+offset];
                 obj.ShapeRange.LockAspectRatio=0;
                 obj.Width=Math.Max(10,Math.Min(110,(double)cell.Width-8));obj.Height=52;
                 obj.Left=(double)cell.Left+((double)cell.Width-(double)obj.Width)/2;
                 obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;obj.Placement=2;// xlMoveAndSize：对象随单元格移动并调整大小，用户拉宽/拉高单元格时预览图自适应
                 double dx=(double)obj.Left+(double)obj.Width/2-((double)cell.Left+(double)cell.Width/2),dy=(double)obj.Top+(double)obj.Height/2-((double)cell.Top+(double)cell.Height/2);
                 if(Math.Abs(dx)>.6||Math.Abs(dy)>.6)throw new InvalidDataException($"附件中心误差过大 {dx},{dy}");
-                presentations.Add((invoice,(float)(double)obj.Width,(float)(double)obj.Height));snapshots.Add(new{invoice.Identity,dx,dy,row=DateTime.Parse(invoice.Date).Day+1,col=starts[groupIndex]+offset});
+                presentations.Add((invoice,(float)(double)obj.Width,(float)(double)obj.Height));snapshots.Add(new{invoice.Identity,dx,dy,row=InvoiceLayout.Row(invoice,days),col=(invoice.Purpose==InvoicePurposes.Substitute?7:starts[groupIndex])+offset});
             }
             app.Calculate();var total=Convert.ToDecimal(s.Cells[days+2,6].Value2);
             // 总计勾稽改用金融口径分级判等：双方按分舍入后精确比较，消除 Excel SUM 的浮点尾差；相差一分及以上仍拒绝
-            if(!BusinessRules.MoneyEquals(total,job.All.Sum(x=>x.Amount)))throw new InvalidDataException("原件金额与月度汇总不一致");
-            s.Activate();app.ActiveWindow.Zoom=65;s.Range["A1"].Select();book.SaveAs(Path.GetFullPath(job.Target),51);
+            if(!BusinessRules.MoneyEquals(total,monthly.Sum(x=>x.Amount)))throw new InvalidDataException("原件金额与月度汇总不一致");
+            s.Activate();app.ActiveWindow.FreezePanes=false;app.ActiveWindow.SplitColumn=0;app.ActiveWindow.SplitRow=1;app.ActiveWindow.FreezePanes=true;app.ActiveWindow.ScrollRow=1;app.ActiveWindow.Zoom=65;s.Range["A1"].Select();book.SaveAs(Path.GetFullPath(job.Target),51);
             book.Close(false);book=null;app.Quit();
             double officeSeconds=watch.Elapsed.TotalSeconds;
-            WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target);
+            WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target,retainOtherSheet:job.SaveOnly);
             if(job.Patch)WorkbookPackage.PatchPreviews(job.Target,presentations,job.Assets);
             WorkbookPackage.RestoreTypography(job.TypographySource??job.Source,job.Target,!job.NewWorkbook);
+            WorkbookPackage.FreezeHeader(job.Target);
             return new{job.Kind,job.Target,count=job.All.Count,total,days,addedColumns,noteColumn,officeSeconds,totalSeconds=watch.Elapsed.TotalSeconds,placements=snapshots};
         }
         finally

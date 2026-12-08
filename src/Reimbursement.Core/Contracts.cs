@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 public record Invoice(string Path, string Origin, string Sha256, string Number, string IssueDate,
     string Date, string DateSource, string Category, decimal Amount, string Buyer, int Pages, string Text,
-    string TaxNumber = "", string Code = "", string[]? SourceFiles = null, InvoiceRecognitionInfo? Recognition = null, InvoiceCorrectionAudit? Correction = null)
+    string TaxNumber = "", string Code = "", string[]? SourceFiles = null, InvoiceRecognitionInfo? Recognition = null, InvoiceCorrectionAudit? Correction = null, string Purpose = InvoicePurposes.Monthly)
 {
     public string Identity => string.IsNullOrEmpty(Code) ? Number : Code + "_" + Number;
 }
@@ -24,7 +24,7 @@ public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs 
     string Office = "auto", List<Invoice>? Invoices = null, bool NewWorkbook = true,
     int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null, InvoiceManualEdit? ManualEdit = null, InvoiceCorrectionAudit? PreviousCorrection = null);
 public record ImportProblem(string Origin, string Message, string? Path = null);
-public record DiscoveredFile(string Path, string Origin, string[] Sources);
+public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "");
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
     string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null, InvoiceDraft? Draft = null);
 public static class ConsumptionTypes

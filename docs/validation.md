@@ -1,5 +1,51 @@
 # Validation status
 
+## 2026-12-08 · 0.2.19 No repeated old-error popup after successful export
+
+Reproduced a real export with one eligible invoice and one failed/excluded invoice: output succeeded, but End() raised IssuesChanged again merely because historical Issues remained. End now accepts showExistingIssues (default true); only the successful-export completion passes false. Existing records remain available through manual error details, and Report/new export failures retain notification behavior.
+
+TDD real-worker regression: old behavior failed the successful-export notification assertion; fixed source and final single-file package pass all6checks (initial import error notification, blocked problem invoice, real successful export, no repeated notification, retained old records, new failure notification). Source Release0warnings/errors, full self-test exit0. Evidence artifacts/export-notification-20261208/red/,green/,package/,state-checks.txt,publish-result.txt. No recognition/dedup/workbook-content changes.
+
+Local0.2.19Preview EXE74,194,164bytes,SHA2561794279C6744470779CACE5832FF429232AC952ED4A78C66C7712C6FD33B0838. Not uploaded toGitHub; existingNETSDK1244publish warning remains. Notification-flow validation does not extend accuracy or Office compatibility acceptance.
+
+## 2026-12-08 · 0.2.18 Failed-PDF dedup, company removal and single-sheet exports
+
+Implemented the previously investigated gap: background discovery computes SHA256; failed rows retain hash and original recognition error. Whole-task hash ledger includes failed records, fixes original import ownership across purposes/renaming/batches and duplicate correction permissions. Invoice-number dedup/conflict checks remain after parsing/correction. Retry-failure now replaces stale successful data and revalidates, so retry cannot hide duplicates. Original-owner removal still does not promote copies. Removed the research-institute company from defaults and updated configuration checks.
+
+New exports contain only 已开票; delete other sheets on the copied workbook, preserve style resources but do not reinsert 未开票 XML or its shared strings. Write footer directly without inserting two rows, remove A:F fill, freeze first row only. An old WPS workbook conversion exposed a missing ySplit despite native COM FreezePanes; retained failing stderr and fixed by normalizing pane XML after export. Source files remain unchanged. Legacy dual-sheet inputs and new single-sheet history both work.
+
+Evidence artifacts/refinement-20261208/: TDD company/dedup/retry and old-layout failures; final13actual failed-invoice/config assertions; full self-test exit0/state29of29;15substitute UI checks;29two-engine protocol checks;27capacity/correction/cross-save/tamper checks; independent layout checks for single sheet, frozen first row, no footer fill and unchanged below-footer marker after month adjustment; both legacy Office inputs converted and reread. Final single-file self-test,13dedup, layout/export/history and14engine/config checks exit0. Malformed early test-fixture failures and subsequent corrected-namespace/ordered-cell/shared-string/whitespace test fixes preserved separately; these are not claimed as product fixes. Latest legacy WPS conversion artifact is corrected; original failing stderr remains in legacy/wps-convert.stderr.txt.
+
+Local0.2.18Preview:74,192,927bytes,SHA25627EDA6A132F0F2C88CC26655D74C6DAEE534F55227819EB6C521339A1427BA9B. Not uploaded. Publish retainsNETSDK1244warning; no independent10,000-invoice99.9%, clean WPS-only or broad Office compatibility acceptance claimed. Earlier investigation and unbilled-sheet-preservation records below describe historical behavior superseded by this user-approved change.
+
+## 2026-12-08 · Failed-invoice correction/dedup investigation (unfixed)
+
+Read-only C# probe reproduced the user's85CNY restaurant PDF sequence: monthly parse fails, first substitute corrected becomes eligible, second substitute corrected becomes duplicate; counted85once. Failed rows carry Data=null and Revalidate excludes them, so only a successful parse/correction registers invoice identity and first-row ownership. Failed imports currently lack a PDF-hash duplicate layer: this is a gap in whole-task deduplication, not a completed acceptance case. Also reproduced two duplicate substitute rows when a monthly row already owns identity, or when an earlier eligible substitute is removed and two duplicates remain (no promotion). These are conditional explanations, not proof of the earlier user's unrecorded operation. No production logic or release changes. Evidence and limits: [investigation](duplicate-correction-investigation.zh-CN.md), artifacts/duplicate-explanation-20261208/.
+
+## 2026-12-08 · 0.2.17 Cached preview tab switching (local Preview)
+
+Reproduced with two real PDFs in an actual offscreen WPF window: six purpose switches created six additional preview worker jobs and new image instances; mean preview-ready411.70ms (setter12.43–222.90ms). Reason: SelectedInvoice always called LoadPreviewAsync, which cleared the image and started a fresh isolated renderer, even for a previously displayed page. No repeat recognition was involved.
+
+Added per-task LRU frozen-image cache keyed by full path, file length, modification ticks and page, with64MiB pixel budget. Warm hits replace the current image without launching workers or clearing the preview. First views retain isolated PDF rendering, while PNG reading/decoding now runs on a background thread; generation checks still reject outdated results. Reset/shutdown clears the cache. File metadata is checked before reuse and again after rendering, not a substitute for export's PDF hash verification.
+
+TDD: original runtime reproduction failed (6repeat jobs) and cache-boundary checks initially failed compilation because the cache type was absent; evidence artifacts/preview-switch-20261208/red/. After fix, dev mean5.48ms with0repeat jobs/same image instances; final single-file mean6.05ms with0repeat jobs. Final package also passed file-change invalidation, cache budget/page isolation/clear, and new-task cache reset checks. Source Release0warnings/errors; full self-test exit0, existing15substitute UI integration checks exit0. Preserved outputs in green/, package/, state-checks.txt, ui-checks.txt and publish-result.txt. This is a two-document local observation, not a guaranteed switching latency for all machines or large lists.
+
+Local EXE artifacts/release/preview/ReimbursementAssistant-0.2.17-win-x64.exe,74,189,268bytes,SHA256734653D755B684729AC1076C3672C7FDAF3AF53E3BD779009AEEBB0E1A808579. Not uploaded toGitHub; existingNETSDK1244publish warning retained. No new recognition/Office compatibility acceptance claim.
+
+## 2026-12-08 · 0.2.16 Purpose tab styling (local Preview)
+
+MainWindow.xaml now uses 50px-minimum-height, 156px-minimum-width purpose tabs, 16px semibold labels and 22px native Fluent calendar/receipt icons. Selected tabs use teal fill, inactive tabs use a quiet outlined surface; keyboard-focus and disabled states remain visible. Removed the repeated list title, aligned import/errors beside the tabs. Shared-preview and purpose bindings unchanged. Header host uses a horizontal StackPanel to avoid TabPanel trimming custom item margins.
+
+Release build: 0 warnings/errors; full self-test exit0 (29/29 state checks plus existing layout/interaction checks); inspected actual 1440/1000 screenshots, no header clipping. Evidence: artifacts/purpose-tabs-20261208/. Local0.2.16 EXE74,182,217bytes, SHA256 C1A208872973457DF43B74D755E0B55FE6661DD00F11F405173211C425B41FA3. Not uploaded to GitHub; existing NETSDK1244 publish warning remains. This UI-only change does not constitute new recognition or Office compatibility acceptance.
+
+## 2026-12-08 · 0.2.15 Company substitute invoices (local Preview)
+
+Implemented monthly/substitute list tabs with shared current WPF PDF preview, import recognition and whole-task deduplication including history. Substitute invoices require the current reimbursement month and company, and allow correction only while recognition failed. Export supports either side empty after UI confirmation, separate monthly/substitute totals, payable SUM formula, one PDF per cell across the substitute row, column expansion, correction notes and historical role recovery by anchors.
+
+Validation: all-project Release build 0 warnings/errors; state checks red26/29 to green29/29, full self-test exit0; 15 actual WPF integration checks; 29 Excel/WPS protocol checks; 27 expanded-capacity/corrected-substitute/cross-save/tampered-amount checks; two old workbook reads; 48 existing synthetic recognition checks with zero failures. Final single-file EXE self-test and 15 UI checks exit0; final EXE mixed export/history checks pass for Excel and WPS. Evidence, first-run failure and limitations: [substitute validation](substitute-invoices-validation.zh-CN.md), artifacts/substitute-20261208/. One initial expanded export returned Access denied; preserved without claiming a root-cause fix, clean stable-fixture rerun passed. Publish retains existing NETSDK1244 extraction-mode warning.
+
+Local Preview EXE: artifacts/release/preview/ReimbursementAssistant-0.2.15-win-x64.exe, 74,181,716 bytes, SHA256 B93C4338D7E9ADA3AEA1A58AB8AA89D89E66D9CEE2EB6D18CD805FDF64E9F467. Not uploaded to GitHub. No independent 10,000-invoice/99.9%, clean WPS-only or broad Office compatibility claim. Pre-existing Desktop packages.lock.json changes preserved unchanged.
+
 ## 0.2.11 required correction fields and navigation guard (latest)
 
 Unified correction labels; eight mandatory fields disable Save when missing/invalid, backed by save-entry validation. Switching invoice during correction raises a modal-warning event and retains preview/draft. New worksheet notes use the correction label while accepting old labels for deduplication. Final EXE passed 38 UI/state assertions, 27 correction/Office protocol checks and self-test. [Evidence and limits](correction-validation-0.2.11.zh-CN.md).

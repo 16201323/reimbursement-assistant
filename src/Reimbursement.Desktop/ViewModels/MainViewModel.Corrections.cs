@@ -14,7 +14,7 @@ public sealed partial class MainViewModel
     public InvoiceCorrectionForm? CorrectionForm { get; private set; }
     public bool IsCorrecting => CorrectionForm != null;
     public bool CanCorrect => !IsBusy && !IsDemo && SelectedInvoice is { IsHistorical: false, OriginalPath: not null } row
-        && row.Status != "含多张发票" && (row.Data == null || row.Data.Correction != null || row.IsBlocked || row.Category == "住宿费");
+        && !row.IsDuplicate && row.Status != "含多张发票" && (row.Purpose == InvoicePurposes.Substitute ? row.Status == "识别失败" : row.Data == null || row.Data.Correction != null || row.IsBlocked || row.Category == "住宿费");
 
     public async Task BeginCorrectionAsync()
     {
@@ -48,7 +48,7 @@ public sealed partial class MainViewModel
         try
         {
             var response = await _worker.RunAsync(new("correct", _taskDirectory, File: row.OriginalPath, Inputs: [row.Source], ExpectedHash: form.PdfSha256, ManualEdit: edit, PreviousCorrection: row.Data?.Correction), _operation!.Token);
-            var invoice = response.Invoices!.Single() with { SourceFiles = row.SourceFiles };
+            var invoice = response.Invoices!.Single() with { SourceFiles = row.SourceFiles, Purpose = row.Purpose };
             var updated = From(invoice, row.OriginalPath, row.Source, row.SourceFiles, id: row.RowId);
             updated.IsIncluded = row.IsEligible ? row.IsIncluded : updated.IsEligible;
             var index = Invoices.IndexOf(row);

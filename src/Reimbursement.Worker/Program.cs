@@ -28,7 +28,7 @@ internal static class Program
         catch (Exception ex)
         {
             File.WriteAllText(args[0] + ".result.json", JsonSerializer.Serialize(new WorkerResult(Error: ex.Message), Json));
-            Console.Error.WriteLine(ex.GetType().Name + ": " + ex.Message); return 1;
+            Console.Error.WriteLine(ex); return 1;
         }
     }
     public static void Progress(string stage, int done, int total = 0) => Console.WriteLine(JsonSerializer.Serialize(new { type = "progress", stage, done, total }));

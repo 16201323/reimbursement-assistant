@@ -47,7 +47,7 @@ internal static class RecognitionWorkbookCorrections
         var values = WorkbookPackage.Cells(package, sheet);
         var note = values.Single(x => System.Text.RegularExpressions.Regex.IsMatch(x.Key, @"^[A-Z]+1$") && x.Value == "备注").Key[..^1];
         var xml = WorkbookPackage.Xml(package[sheet]); var ns = WorkbookPackage.M;
-        foreach (var group in invoices.Where(i => i.Correction != null).GroupBy(i => DateTime.ParseExact(i.Date,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture).Day + 1))
+        foreach (var group in invoices.Where(i => i.Correction != null).GroupBy(i => i.Purpose==InvoicePurposes.Substitute ? int.Parse(values.Single(x=>x.Value=="总计" && System.Text.RegularExpressions.Regex.IsMatch(x.Key,@"^A\d+$")).Key[1..])+1 : DateTime.ParseExact(i.Date,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture).Day + 1))
         {
             string address = note + group.Key;
             var row = xml.Descendants(ns + "row").Single(e => (string?)e.Attribute("r") == group.Key.ToString());

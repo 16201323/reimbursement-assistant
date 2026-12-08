@@ -52,10 +52,10 @@ public sealed partial class MainViewModel : ObservableObject
     public int EligibleCount => Invoices.Count(i => i.IsEligible || i.IsHistorical);
     public int ExcludedCount => Invoices.Count(i => !i.IsIncluded);
     public int ProblemCount => Invoices.Count(i => !i.IsHistorical && !i.IsEligible);
-    public string VisibleCountText => $"显示 {VisibleInvoices.Cast<object>().Count()} / {Invoices.Count} 张";
+    public string VisibleCountText => $"显示 {VisibleInvoices.Cast<object>().Count()} / {Invoices.Count(r => r.Purpose == ActivePurpose)} 张";
     public string TotalText => $"¥{TotalAmount:N2}";
     public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可报销 {EligibleCount} 张　 未纳入 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未纳入 {ExcludedCount} 张";
-    public string TotalLabel => IsAppend ? $"合计导出 {TotalCount} 张" : "已选价税合计";
+    public string TotalLabel => $"应发金额 · {TotalCount} 张";
     private bool _taskLocked;
     public void LockTask() { _taskLocked=true; Refresh(); }
     public string ExportButtonText => IsAppend ? "导出新版本" : "导出报销单";
@@ -99,7 +99,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         IsDemo = demo; Update = new UpdateViewModel(demo);
         VisibleInvoices = CollectionViewSource.GetDefaultView(Invoices);
-        VisibleInvoices.Filter = item => item is InvoiceRow row && (Category == "全部" || row.Category == Category);
+        VisibleInvoices.Filter = item => item is InvoiceRow row && IsVisibleRow(row);
         NewCommand = new(_ => RequestNew(), _ => !IsBusy && !IsCorrecting);
         ImportCommand = new(p => { if(!IsDemo){ImportRequested?.Invoke(p as string);return;} LoadScenario("处理中"); Notice = "导入演示已启动，没有读取任何实际文件。"; }, _ => CanImport);
         AppendCommand = new(_ => { if(IsDemo)LoadScenario("追加模式");else AppendRequested?.Invoke(); }, _ => !IsBusy && !IsCorrecting);
@@ -124,7 +124,7 @@ public sealed partial class MainViewModel : ObservableObject
     public void LoadScenario(string scenario)
     {
         foreach (var row in Invoices) row.PropertyChanged -= RowChanged;
-        Invoices.Clear(); _selected = null; _scenario = scenario; _category = "全部";
+        Invoices.Clear(); _selected = null; _activePurpose=InvoicePurposes.Monthly; _purposeSelections.Clear(); _scenario = scenario; _category = "全部";
         IsAppend = scenario == "追加模式"; IsBusy = scenario == "处理中"; _cancelling = false; _retryingInvoice = null; _exported = scenario == "导出成功";
         _elapsed = IsBusy ? 12 : 0; _progress = IsBusy ? 16 : 24;
         if (scenario != "空列表") foreach (var row in DemoData.Create(Year, Month, IsAppend)) { row.PropertyChanged += RowChanged; Invoices.Add(row); }
@@ -133,15 +133,15 @@ public sealed partial class MainViewModel : ObservableObject
         VisibleInvoices.Refresh(); Refresh();
     }
     private void RowChanged(object? sender, PropertyChangedEventArgs e) { if (e.PropertyName == nameof(InvoiceRow.IsIncluded)) { _exported = false; Refresh(); } }
-    public void SelectAll() { foreach (var row in Invoices.Where(i => Category == "全部" || i.Category == Category)) row.IsIncluded = true; Refresh(); }
-    public void ClearSelection() { foreach (var row in Invoices.Where(i => Category == "全部" || i.Category == Category)) row.IsIncluded = false; Refresh(); }
+    public void SelectAll() { foreach (var row in Invoices.Where(IsVisibleRow)) row.IsIncluded = true; Refresh(); }
+    public void ClearSelection() { foreach (var row in Invoices.Where(IsVisibleRow)) row.IsIncluded = false; Refresh(); }
     public event Action<InvoiceRow>? RemoveConfirmationRequested;
     public void RemoveInvoice(InvoiceRow row) { if(!IsBusy&&!row.IsHistorical&&Invoices.Contains(row)){SelectedInvoice=row;RemoveSelected();} }
     public void RemoveSelected()
     {
         if (!CanRemove || SelectedInvoice is not { } row) return;
-        var index = Invoices.IndexOf(row); row.PropertyChanged -= RowChanged; Invoices.Remove(row);
-        SelectedInvoice = Invoices.Count == 0 ? null : Invoices[Math.Min(index, Invoices.Count - 1)];
+        row.PropertyChanged -= RowChanged; Invoices.Remove(row);
+        SelectedInvoice = VisibleInvoices.Cast<InvoiceRow>().FirstOrDefault(r => r != row);
         _exported = false; Notice = "已从演示任务移除，没有删除任何原文件。"; Refresh();
         if(!IsDemo){PruneLedger();Notice="已从本任务移除，原文件保留。";Refresh();}
     }

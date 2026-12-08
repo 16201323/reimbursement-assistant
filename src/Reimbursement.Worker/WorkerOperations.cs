@@ -104,7 +104,12 @@ internal static class WorkerOperations
                         queue.Enqueue((child,Path.Combine(entry.Origin,Path.GetFileName(child)),entry.Sources,entry.Ancestors));
                     }
                 }
-                else if (Path.GetExtension(entry.Path).Equals(".pdf",StringComparison.OrdinalIgnoreCase)) result.Add(new(entry.Path,entry.Origin,entry.Sources));
+                else if (Path.GetExtension(entry.Path).Equals(".pdf",StringComparison.OrdinalIgnoreCase))
+                {
+                    using var input=File.OpenRead(entry.Path);
+                    var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input));
+                    result.Add(new(entry.Path,entry.Origin,entry.Sources,hash));
+                }
                 else if (ArchiveFormats.Supports(entry.Path))
                 {
                     using var hashStream = File.OpenRead(entry.Path);
@@ -151,6 +156,7 @@ internal static class WorkerOperations
     {
         var all=r.Invoices ?? throw new InvalidDataException("没有导出发票");
         if(all.Count==0 || all.Select(i=>i.Identity).Distinct().Count()!=all.Count)throw new InvalidDataException("没有发票或包含重复发票");
+        if(all.Any(i=>!InvoicePurposes.IsValid(i.Purpose)))throw new InvalidDataException("发票用途无效");
         var companies = SettingsStore.Load().Companies;
         var company = companies.SingleOrDefault(c => BusinessRules.Normalize(c.Name) == BusinessRules.Normalize(all[0].Buyer)
             && BusinessRules.Normalize(c.TaxNumber).Equals(BusinessRules.Normalize(all[0].TaxNumber), StringComparison.OrdinalIgnoreCase))
@@ -166,7 +172,7 @@ internal static class WorkerOperations
                 || fresh.IssueDate != invoice.IssueDate || fresh.Buyer != invoice.Buyer || fresh.TaxNumber != invoice.TaxNumber || fresh.Pages != invoice.Pages)
                 throw new InvalidDataException("导出校验失败：原件重新识别与当前字段不一致，请重新导入");
             if (BusinessRules.Validate(fresh, company, r.Month ?? "") != "可报销") throw new InvalidDataException("导出校验失败：原件未通过资格检查");
-            verified.Add(fresh with { SourceFiles = invoice.SourceFiles });
+            verified.Add(fresh with { SourceFiles = invoice.SourceFiles, Purpose = invoice.Purpose });
         }
         all = verified;
         var assets=Path.Combine(r.WorkDirectory,"assets");Directory.CreateDirectory(assets);
@@ -207,7 +213,16 @@ internal static class WorkerOperations
             var storageFile=Path.Combine(r.WorkDirectory,Guid.NewGuid()+".bin");File.WriteAllBytes(storageFile,p[part]);
             var bytes=ReadOlePdf(storageFile);var path=Path.Combine(r.WorkDirectory,Guid.NewGuid()+".pdf");File.WriteAllBytes(path,bytes);
             var hash = Invoices.Hash(bytes); var input = new InputPdf(path, Path.GetFileName(r.File)+" → 附件 "+index, hash);
-            invoices.Add(corrections.TryGetValue(hash, out var audit) ? RecognitionCorrections.Replay(input, audit) : Invoices.Parse(input));
+            var position = InvoiceLayout.Anchor(p,sheet,obj);
+            var noteAddress = cells.Single(x=>System.Text.RegularExpressions.Regex.IsMatch(x.Key,@"^[A-Z]+1$") && x.Value=="备注").Key[..^1];
+            int noteCol=0;foreach(var letter in noteAddress)noteCol=noteCol*26+letter-'A'+1;
+            if(position.Column<7 || position.Column>=noteCol)throw new InvalidDataException("历史附件不在附件单元格内");
+            string purpose = position.Row>=2 && position.Row<=days+1 ? InvoicePurposes.Monthly
+                : position.Row==totalRow+1 && cells.GetValueOrDefault("E"+(totalRow+1))=="新开票" ? InvoicePurposes.Substitute
+                : throw new InvalidDataException("历史附件不在月度报销或公司替票行");
+            var parsed = corrections.TryGetValue(hash, out var audit) ? RecognitionCorrections.Replay(input, audit) : Invoices.Parse(input);
+            if(purpose==InvoicePurposes.Monthly && DateTime.Parse(parsed.Date).Day+1!=position.Row)throw new InvalidDataException("历史附件日期与所在行不一致");
+            invoices.Add(parsed with {Purpose=purpose});
         }
         if(invoices.Count==0)throw new InvalidDataException("历史报销单没有可读取的 PDF 原件；图片式报销表不能追加");
         if (corrections.Keys.Except(invoices.Select(i => i.Sha256), StringComparer.OrdinalIgnoreCase).Any()) throw new InvalidDataException("人工纠正记录存在未对应的PDF原件");
@@ -226,13 +241,22 @@ internal static class WorkerOperations
         for(int day=1;day<=days;day++)for(int c=0;c<4;c++)
         {
             var amount=AmountAt(WorkbookPackage.Column(c+2)+(day+1));
-            if(!BusinessRules.MoneyEquals(amount,invoices.Where(i=>i.Date==month+$"-{day:00}"&&i.Category==categories[c]).Sum(i=>i.Amount)))throw new InvalidDataException("历史每日金额与 PDF 不一致");
+            if(!BusinessRules.MoneyEquals(amount,invoices.Where(i=>i.Purpose==InvoicePurposes.Monthly&&i.Date==month+$"-{day:00}"&&i.Category==categories[c]).Sum(i=>i.Amount)))throw new InvalidDataException("历史每日金额与 PDF 不一致");
         }
         for(int day=1;day<=days;day++)
-            if(!BusinessRules.MoneyEquals(AmountAt("F"+(day+1)),invoices.Where(i=>i.Date==month+$"-{day:00}").Sum(i=>i.Amount)))throw new InvalidDataException("历史每日小计与 PDF 不一致");
+            if(!BusinessRules.MoneyEquals(AmountAt("F"+(day+1)),invoices.Where(i=>i.Purpose==InvoicePurposes.Monthly&&i.Date==month+$"-{day:00}").Sum(i=>i.Amount)))throw new InvalidDataException("历史每日小计与 PDF 不一致");
         for(int c=0;c<4;c++)
-            if(!BusinessRules.MoneyEquals(AmountAt(WorkbookPackage.Column(c+2)+totalRow),invoices.Where(i=>i.Category==categories[c]).Sum(i=>i.Amount)))throw new InvalidDataException("历史月度分类合计与 PDF 不一致");
-        if(!BusinessRules.MoneyEquals(AmountAt("F"+totalRow),invoices.Sum(i=>i.Amount)))throw new InvalidDataException("历史总额与 PDF 不一致");
+            if(!BusinessRules.MoneyEquals(AmountAt(WorkbookPackage.Column(c+2)+totalRow),invoices.Where(i=>i.Purpose==InvoicePurposes.Monthly&&i.Category==categories[c]).Sum(i=>i.Amount)))throw new InvalidDataException("历史月度分类合计与 PDF 不一致");
+        if(!BusinessRules.MoneyEquals(AmountAt("F"+totalRow),invoices.Where(i=>i.Purpose==InvoicePurposes.Monthly).Sum(i=>i.Amount)))throw new InvalidDataException("历史总额与 PDF 不一致");
+        bool hasSubstituteArea=cells.GetValueOrDefault("E"+(totalRow+1))=="新开票";
+        if(hasSubstituteArea)
+        {
+            if(cells.GetValueOrDefault("E"+(totalRow+2))!="应发")throw new InvalidDataException("历史应发行缺失");
+            if(!BusinessRules.MoneyEquals(AmountAt("F"+(totalRow+1)),invoices.Where(i=>i.Purpose==InvoicePurposes.Substitute).Sum(i=>i.Amount)))throw new InvalidDataException("历史替票金额与 PDF 不一致");
+            if(!BusinessRules.MoneyEquals(AmountAt("F"+(totalRow+2)),invoices.Sum(i=>i.Amount)))throw new InvalidDataException("历史应发金额与 PDF 不一致");
+            var cellNodes=xml.Descendants(ns+"c").ToDictionary(e=>e.Attribute("r")!.Value);
+            if(WorkbookPackage.FormulaAt(cellNodes,"F"+(totalRow+2))!=$"SUM(F{totalRow}:F{totalRow+1})")throw new InvalidDataException("历史应发公式不一致");
+        }
         return new(Invoices:invoices,Month:month);
     }
     [DllImport("ole32.dll",CharSet=CharSet.Unicode,PreserveSig=false)]

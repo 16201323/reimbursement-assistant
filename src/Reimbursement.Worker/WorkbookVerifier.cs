@@ -7,12 +7,14 @@ internal static class WorkbookVerifier
     // 金额判等统一调用 BusinessRules.MoneyEquals：按分四舍五入（AwayFromZero）后精确比较，替代原本地 epsilon 容差实现
     public static object Check(OfficeJob job)
     {
+        var monthly=job.All.Where(i=>i.Purpose==InvoicePurposes.Monthly).ToList();
+        int monthDays=DateTime.DaysInMonth(int.Parse(job.Month[..4]),int.Parse(job.Month[5..]));
         var found=WorkbookPackage.ExtractKnown(job.Target,job.All,Path.Combine(job.Assets,"提取校验"));
         SelfTests.Assert(found.Count==job.All.Count&&found.Select(x=>x.Sha256).Order().SequenceEqual(job.All.Select(x=>x.Sha256).Order()),"全部原 PDF 字节与数量一致");
         var p=WorkbookPackage.Read(job.Target);var sheet=WorkbookPackage.SheetPart(p,"已开票");var cells=WorkbookPackage.Cells(p,sheet);
         var noteColumn = cells.Single(x => System.Text.RegularExpressions.Regex.IsMatch(x.Key, @"^[A-Z]+1$") && x.Value == "备注").Key[..^1];
         foreach (var corrected in job.All.Where(i => i.Correction != null))
-            SelfTests.Assert(cells.GetValueOrDefault(noteColumn + (DateTime.Parse(corrected.Date).Day + 1), "").Replace("人工修改[", "人工纠正[").Contains("人工纠正[" + corrected.Number + "]：" + corrected.Correction!.Edit.Reason), "人工纠正原因写入对应日期备注");
+            SelfTests.Assert(cells.GetValueOrDefault(noteColumn + InvoiceLayout.Row(corrected,monthDays), "").Replace("人工修改[", "人工纠正[").Contains("人工纠正[" + corrected.Number + "]：" + corrected.Correction!.Edit.Reason), "人工纠正原因写入对应日期备注");
         var correctionRecords = RecognitionWorkbookCorrections.Read(p);
         SelfTests.Assert(correctionRecords.Count == job.All.Count(i => i.Correction != null), "人工纠正记录数量保留");
         foreach (var invoice in job.All.Where(i => i.Correction != null))
@@ -30,7 +32,7 @@ internal static class WorkbookVerifier
             for(int i=0;i<4;i++)
             {
                 var key=WorkbookPackage.Column(i+2)+(day+1);decimal actual=string.IsNullOrEmpty(cells.GetValueOrDefault(key))?0:decimal.Parse(cells[key],CultureInfo.InvariantCulture);
-                var expected=job.All.Where(x=>x.Date==date.ToString("yyyy-MM-dd")&&x.Category==cats[i]).Sum(x=>x.Amount);
+                var expected=monthly.Where(x=>x.Date==date.ToString("yyyy-MM-dd")&&x.Category==cats[i]).Sum(x=>x.Amount);
                 SelfTests.Assert(BusinessRules.MoneyEquals(actual,expected),"每日分类金额: "+key);sum+=expected;
             }
             var f="F"+(day+1);SelfTests.Assert(WorkbookPackage.FormulaAt(cellXml,f)==$"SUM(B{day+1}:E{day+1})","每日小计公式");
@@ -40,13 +42,18 @@ internal static class WorkbookVerifier
         {
             var letter=WorkbookPackage.Column(col);var key=letter+(days+2);
             SelfTests.Assert(WorkbookPackage.FormulaAt(cellXml,key)==$"SUM({letter}2:{letter}{days+1})","总计 SUM 公式: "+key);
-            var expected=col==6?job.All.Sum(x=>x.Amount):job.All.Where(x=>x.Category==cats[col-2]).Sum(x=>x.Amount);
+            var expected=col==6?monthly.Sum(x=>x.Amount):monthly.Where(x=>x.Category==cats[col-2]).Sum(x=>x.Amount);
             SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells[key],CultureInfo.InvariantCulture),expected),"月度分类合计: "+key);
         }
-        var sourceFingerprint=WorkbookPackage.OtherSheetFingerprint(job.Source);var finalFingerprint=WorkbookPackage.OtherSheetFingerprint(job.Target);
-        SelfTests.Assert(sourceFingerprint==finalFingerprint,"未开票页内容/公式/样式索引/合并/尺寸保留");
-        var sourcePackage=WorkbookPackage.Read(job.Source);var sourcePart=WorkbookPackage.SheetPart(sourcePackage,"未开票");
-        SelfTests.Assert(sourcePackage[sourcePart].AsSpan().SequenceEqual(p[WorkbookPackage.SheetPart(p,"未开票")]),"未开票原始 XML 字节保留");
+        SelfTests.Assert(cells["E"+(days+3)]=="新开票" && cells["E"+(days+4)]=="应发","替票与应发行标签");
+        SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells["F"+(days+3)],CultureInfo.InvariantCulture),job.All.Where(i=>i.Purpose==InvoicePurposes.Substitute).Sum(i=>i.Amount)),"替票合计");
+        SelfTests.Assert(WorkbookPackage.FormulaAt(cellXml,"F"+(days+4))==$"SUM(F{days+2}:F{days+3})","应发公式");
+        SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells["F"+(days+4)],CultureInfo.InvariantCulture),job.All.Sum(i=>i.Amount)),"应发金额");
+        var sheets=WorkbookPackage.Xml(p["xl/workbook.xml"]).Descendants(ns+"sheet").ToArray();
+        SelfTests.Assert(sheets.Length==1 && (string?)sheets[0].Attribute("name")=="已开票","导出仅含已开票页");
+        var pane=xml.Descendants(ns+"pane").Single();
+        SelfTests.Assert(((string?)pane.Attribute("state") is "frozen" or "frozenSplit") && (string?)pane.Attribute("ySplit")=="1" && ((string?)pane.Attribute("xSplit") is null or "0"),"只冻结第一行标题");
+        var sourcePackage=WorkbookPackage.Read(job.Source);
         foreach(var collection in new[]{"fonts","fills","borders","cellStyleXfs","cellXfs"})
         {
             var before=WorkbookPackage.Xml(sourcePackage["xl/styles.xml"]).Root!.Element(ns+collection)?.Elements().ToArray()??[];
@@ -85,12 +92,17 @@ internal static class WorkbookVerifier
             var anchor=prop.Element(ns+"anchor")!;var from=anchor.Elements().First(x=>x.Name.LocalName=="from");
             var to=anchor.Elements().First(x=>x.Name.LocalName=="to");
             int Value(System.Xml.Linq.XElement parent,string name)=>int.Parse(parent.Elements().First(x=>x.Name.LocalName==name).Value);
-            SelfTests.Assert(Value(from,"row")==DateTime.Parse(invoice.Date).Day,"附件日期锚点正确");
+            SelfTests.Assert(Value(from,"row")==InvoiceLayout.Row(invoice,days)-1,"附件日期锚点正确");
+            if(invoice.Purpose==InvoicePurposes.Substitute)
+            {
+                var substitutes=job.All.Where(i=>i.Purpose==InvoicePurposes.Substitute).OrderBy(i=>i.Identity,StringComparer.Ordinal).ToArray();
+                SelfTests.Assert(Value(from,"col")==6+Array.FindIndex(substitutes,i=>i.Identity==invoice.Identity),"替票从G列逐格排列");
+            }
             // Each preview is deliberately contained within one cell.
             SelfTests.Assert(Value(from,"row")==Value(to,"row")&&Value(from,"col")==Value(to,"col"),"附件未跨格覆盖");
             double width=(Value(to,"colOff")-Value(from,"colOff"))/12700d,height=(Value(to,"rowOff")-Value(from,"rowOff"))/12700d;
             SelfTests.Assert(Math.Abs(width-fw*72/2540d)<.15&&Math.Abs(height-fh*72/2540d)<.15,"EMF 物理尺寸与对象锚点一致");
         }
-        return new{passed=true,count=found.Count,total=job.All.Sum(x=>x.Amount),days,unbilledFingerprint=finalFingerprint,unbilledRawXmlUnchanged=true,originalStyleResourcesPreserved=true,notePreserved=hasNote,previewMeanErrors=imageErrors};
+        return new{passed=true,count=found.Count,total=job.All.Sum(x=>x.Amount),days,onlyBilledSheet=true,originalStyleResourcesPreserved=true,notePreserved=hasNote,previewMeanErrors=imageErrors};
     }
 }
