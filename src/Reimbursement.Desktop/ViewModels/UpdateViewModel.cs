@@ -1,4 +1,5 @@
 using Reimbursement.Desktop.Infrastructure;
+using Reimbursement.Desktop.Services;
 
 namespace Reimbursement.Desktop.ViewModels;
 
@@ -11,6 +12,22 @@ public sealed partial class UpdateViewModel : ObservableObject
     public string CurrentVersion => _demo ? "0.1.0 · UI 原型" : typeof(UpdateViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.2.0";
     public string LatestVersion => _demo ? "0.2.0（演示）" : _release?.Version ?? "";
     public string ReleaseNotes => _demo ? "改进发票核对布局\n优化中文可读性与键盘操作\n新增可选更新入口" : _release?.Notes ?? "";
+    // 关于弹窗展示并支持一键复制的安装包下载地址：
+    // 检查到正式版更新时优先显示该版本 exe 的直链（_release.Url，已校验属于本仓库）；
+    // 尚未检查或当前已是最新时，回退到 GitHub releases/latest 页面，便于手动下载或分享。
+    public string DownloadUrl
+    {
+        get
+        {
+            if(!string.IsNullOrEmpty(_release?.Url)) return _release.Url;
+            try
+            {
+                var repo=_settings().UpdateRepository;
+                return string.IsNullOrWhiteSpace(repo) ? string.Empty : $"https://github.com/{repo}/releases/latest";
+            }
+            catch{return string.Empty;}
+        }
+    }
     public string[] Outcomes { get; } = ["发现新版", "已是最新", "检查失败", "校验失败"];
     private string _outcome = "发现新版";
     public string Outcome { get => _outcome; set => Set(ref _outcome, value); }
@@ -28,6 +45,8 @@ public sealed partial class UpdateViewModel : ObservableObject
     public RelayCommand DownloadCommand { get; }
     public RelayCommand CancelCommand { get; }
     public RelayCommand LaterCommand { get; }
+    // 关于弹窗「复制链接」按钮：把 DownloadUrl 写入系统剪贴板
+    public RelayCommand CopyUrlCommand { get; }
     public UpdateViewModel(bool demo = false)
     {
         _demo=demo;
@@ -35,6 +54,23 @@ public sealed partial class UpdateViewModel : ObservableObject
         DownloadCommand = new(_ => BeginDownload(), _ => HasNewVersion && !IsDownloading && !IsChecking && !IsReady);
         CancelCommand = new(_ => CancelDownload(), _ => IsDownloading);
         LaterCommand = new(_ => Later(), _ => ShowBanner);
+        CopyUrlCommand = new(_ => CopyUrl());
+    }
+    // 把当前下载地址复制到剪贴板，并用状态文字给出反馈（成功/失败）
+    private void CopyUrl()
+    {
+        var url=DownloadUrl;
+        if(string.IsNullOrEmpty(url)){_status="暂无可复制的下载地址，请先检查更新";Refresh();return;}
+        try
+        {
+            System.Windows.Clipboard.SetText(url);
+            _status="已复制下载地址到剪贴板";
+        }
+        catch(System.Exception ex)
+        {
+            _status="复制失败，请手动选中地址复制："+UserMessage.From(ex);
+        }
+        Refresh();
     }
     private void Refresh() { Notify(string.Empty); System.Windows.Input.CommandManager.InvalidateRequerySuggested(); }
     public void Check(string outcome, bool manual = true)

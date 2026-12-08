@@ -12,6 +12,12 @@
    <TextBlock Text="{Binding Update.StatusText}" TextWrapping="Wrap" FontWeight="SemiBold"/>
    <ui:Button Content="检查更新" Command="{Binding Update.CheckCommand}" Appearance="Primary" Background="#2365CD" Foreground="White" HorizontalAlignment="Left" Margin="0,16,0,0" AutomationProperties.AutomationId="ManualUpdateCheck"/>
   </StackPanel></Border>
+  <!-- 安装包下载地址：始终展示；检查到正式版更新后自动变为该版 exe 直链，未检查时回退到 releases/latest 页面，支持一键复制 -->
+  <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="20" Margin="0,16,0,0"><StackPanel>
+   <TextBlock Text="安装包下载地址" Style="{StaticResource Caption}"/>
+   <TextBox Text="{Binding Update.DownloadUrl, Mode=OneWay}" IsReadOnly="True" IsTabStop="False" Margin="0,8,0,10" Padding="8" Background="{StaticResource CanvasBrush}" AutomationProperties.AutomationId="DownloadUrlBox"/>
+   <ui:Button Content="复制链接" Command="{Binding Update.CopyUrlCommand}" HorizontalAlignment="Left" AutomationProperties.AutomationId="CopyDownloadUrl"/>
+  </StackPanel></Border>
   <StackPanel Margin="0,20,0,0" Visibility="{Binding Update.HasNewVersion, Converter={StaticResource BoolVisibility}}">
    <TextBlock Text="{Binding Update.LatestVersion}" FontSize="19" FontWeight="SemiBold"/>
    <TextBlock Text="{Binding Update.ReleaseNotes}" TextWrapping="Wrap" Margin="0,10,0,14" LineHeight="24"/>
