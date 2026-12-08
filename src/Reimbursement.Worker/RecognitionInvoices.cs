@@ -3,7 +3,17 @@ using System.Text.RegularExpressions;
 
 internal static class RecognitionInvoices
 {
-    internal const string RuleVersion = "2026-12-07.3";
+    internal const string RuleVersion = "2026-12-08.1";
+    private const string TotalPattern = @"^合计(?<net>[¥￥]?\d+(?:,\d{3})*\.\d{2})(?<tax>[¥￥]?\d+(?:,\d{3})*\.\d{2}|\*{3})$";
+    private static string ColumnMoney(RecognitionLine row,double left,double right)
+    {
+        // Right-aligned amounts can extend left of the inferred column. Keep complete tokens,
+        // exclude the neighbouring unit-price column by the token's right edge, and fail on ambiguity.
+        var candidates=row.Tokens.Where(t=>t.Glyphs.Max(g=>g.Right)>left && t.Glyphs.Max(g=>g.Right)<=right
+            && Regex.IsMatch(t.Text,@"^(?:[¥￥]?-?\d+(?:,\d{3})*\.\d{2}|\*{3})$")).Select(t=>t.Text).ToArray();
+        if(candidates.Length>1)throw Failure("金额列存在冲突");
+        return candidates.Length==1?candidates[0]:row.Between(left,right);
+    }
     private const string DatePattern = @"(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?";
     private static InvalidDataException Failure(string message) => new("识别失败：" + message);
     private static string Unique(IEnumerable<string> values, string field)
@@ -207,7 +217,7 @@ internal static class RecognitionInvoices
         // Passenger layouts omit specification/unit columns. Long unit prices extend left of their
         // heading; use the boundary between the two heading centres so those digits never join the item.
         if (labels[1].Name == "单价") nameRight = (header.LabelCenter("项目名称") + header.LabelCenter("单价")) / 2;
-        var totals = lines.Where(l => l.Y < header.Y && l.Between(0, amountLeft) == "合计").ToArray();
+        var totals = lines.Where(l => l.Y < header.Y && Regex.IsMatch(l.Text,TotalPattern)).ToArray();
         if (totals.Length != 1) throw Failure("项目合计行缺失或冲突");
         var totalLine = totals[0];
         var leftParty = page.Region(0, header.Y + 3, page.Width * .5, page.Height * .82);
@@ -232,7 +242,7 @@ internal static class RecognitionInvoices
         var items = new List<InvoiceItem>(); string pendingName = ""; double top = 0;
         foreach (var row in bodyRows)
         {
-            string name = row.Between(0, nameRight), amountText = row.Between(amountLeft, amountRight), taxText = row.Between(taxLeft, page.Width);
+            string name = row.Between(0, nameRight), amountText = ColumnMoney(row,amountLeft,amountRight), taxText = ColumnMoney(row,taxLeft,page.Width);
             if (name.Length > 0 && name.StartsWith('*'))
             {
                 if (pendingName.Length > 0) throw Failure("项目明细上一行金额缺失");
@@ -256,8 +266,9 @@ internal static class RecognitionInvoices
             else if (taxText.Length > 0) throw Failure("项目税额没有对应金额");
         }
         if (pendingName.Length > 0 || items.Count == 0) throw Failure("项目明细缺失或不完整");
-        decimal net = Money(totalLine.Between(amountLeft, amountRight), "合计不含税金额");
-        string taxTotal = totalLine.Between(taxLeft, page.Width);
+        var totalMatch=Regex.Match(totalLine.Text,TotalPattern);
+        decimal net = Money(totalMatch.Groups["net"].Value, "合计不含税金额");
+        string taxTotal = totalMatch.Groups["tax"].Value;
         decimal taxAmount = taxTotal == "***" && items.All(i => i.TaxAmount == null) ? 0 : Money(taxTotal, "合计税额");
         var grossRows = lines.Where(l => l.Y < totalLine.Y && l.Text.Contains("小写")).ToArray();
         if (grossRows.Length != 1) throw Failure("价税合计小写行缺失或冲突");

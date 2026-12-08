@@ -1,5 +1,13 @@
 # Validation status
 
+## 2026-12-08 · 0.2.21 Long monetary fields (local Preview)
+
+RuleVersion2026-12-08.1. Total line now requires a complete anchored label/net/tax pattern rather than exact text left of an inferred amount boundary. Captured full totals preserve currency signs/leading digits. Body amounts and taxes prefer complete monetary tokens by their right edges; ambiguous candidates fail. Existing two-decimal, line/control sums and net+tax=gross checks remain unchanged, as do company/month rules.
+
+TDD source original Tianjin1185000invoice failed before and passes after (net1150485.44,tax34514.56,gross1185000).13positive/negative checks pass: real original, million, long body, long tax, commas, small, bad gross/item/tax, duplicate/missing totals, excess precision and overlapping unit-price/amount refusal. Initial synthetic unit-price overlap was diagnosed and retained as a negative fixture, not silently admitted. Existing62synthetic/real checks zero failures;19worker protocol checks; all-project Release0warnings/errors and full desktop self-test exit0. Final single-file13parser checks plus company guard pass. Evidence artifacts/long-amount-20261208/red/,diagnostic/,final/,package/,protocol/,regression.txt,state-checks.txt. Original PDF unchanged; parsed company remains the removed institute, not eligible for Chengwei export.
+
+LocalPreview0.2.21EXE74196588bytes,SHA256B7C5C57CA63C0BB2B6F8C8D06470F4D7092665B3D0B5FD8A918486C95232ACE6. No GitHub push/publication; stable remains0.2.20. ExistingNETSDK1244publish warning retained. Sample coverage is not an independent10000-invoice99.9%acceptance or universal layout guarantee.
+
 ## 2026-12-08 · 0.2.19 No repeated old-error popup after successful export
 
 Reproduced a real export with one eligible invoice and one failed/excluded invoice: output succeeded, but End() raised IssuesChanged again merely because historical Issues remained. End now accepts showExistingIssues (default true); only the successful-export completion passes false. Existing records remain available through manual error details, and Report/new export failures retain notification behavior.

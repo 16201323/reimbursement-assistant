@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Diagnostics;
 
+if(args.Length==3 && args[0]=="--long-amount")return LongAmountChecks.Run(args[1],args[2]);
+
 if (args.Length == 4 && args[0] == "--office-resave")
 {
     OfficeResave.Run(args[1], args[2], args[3]); Console.WriteLine("PASS native Office resave"); return 0;

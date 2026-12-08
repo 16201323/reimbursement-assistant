@@ -42,7 +42,7 @@ def main():
         invoice = result["Invoices"][0]
         for field in ["Number", "Category", "Amount", "Date", "TaxNumber", "Buyer"]:
             assert invoice[field] == case[field], (index, field, invoice[field], case[field])
-        assert invoice["Recognition"]["RuleVersion"] == "2026-12-07.3"
+        assert invoice["Recognition"]["RuleVersion"] == "2026-12-08.1"
         if "Items" in case:
             assert [i["Name"] for i in invoice["Recognition"]["Items"]] == [unicodedata.normalize("NFKC", text) for text in case["Items"]]
         invoices.append(invoice)
