@@ -1,0 +1,20 @@
+<ui:FluentWindow x:Class="Reimbursement.Desktop.Views.TaxPolicyWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+ Title="政策说明" Width="880" Height="720" MinWidth="680" MinHeight="480" WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True" WindowBackdropType="None" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="{StaticResource InkBrush}" Background="{StaticResource CanvasBrush}">
+ <Grid Background="{StaticResource CanvasBrush}"><Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <ui:TitleBar Title="政策说明"/>
+  <StackPanel Grid.Row="1" Margin="24,12,24,16"><TextBlock x:Name="Heading" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="适用条件与政府文件 · 政策核验日期：2026-12-09" Style="{StaticResource Caption}" Margin="0,8,0,0"/><TextBlock Text="下载链接由政府网站提供；无独立附件的文件，请打开政府原文使用网站“文本下载”或浏览器打印保存。" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0"/></StackPanel>
+  <ScrollViewer Grid.Row="2" Margin="24,0,24,12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" BorderThickness="0" Background="Transparent">
+   <ItemsControl x:Name="Policies"><ItemsControl.ItemTemplate><DataTemplate>
+    <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,12"><StackPanel>
+     <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+     <TextBlock Text="{Binding Period}" Foreground="#6AD4CE" Margin="0,8,0,8" TextWrapping="Wrap"/>
+     <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" LineHeight="24"/>
+     <TextBox Text="{Binding SourceUrl, Mode=OneWay}" Style="{StaticResource ReadOnlyValue}" Foreground="{StaticResource SecondaryBrush}" FontSize="12" Margin="0,10,0,8"/>
+     <WrapPanel><ui:Button Content="政府原文" Click="Source_Click" Padding="12,6" Margin="0,0,8,0"/><ui:Button Content="官方文件下载" Click="Download_Click" Padding="12,6" Visibility="{Binding HasDownload, Converter={StaticResource BoolVisibility}}"/><ui:Button Content="复制原文链接" Click="Copy_Click" Padding="12,6" Margin="8,0,0,0" Appearance="Transparent"/></WrapPanel>
+    </StackPanel></Border>
+   </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+  </ScrollViewer>
+  <DockPanel Grid.Row="3" Margin="24,0,24,16"><ui:Button DockPanel.Dock="Right" Content="关闭" Click="Close_Click"/><TextBlock x:Name="Status" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,16,0"/></DockPanel>
+ </Grid>
+</ui:FluentWindow>

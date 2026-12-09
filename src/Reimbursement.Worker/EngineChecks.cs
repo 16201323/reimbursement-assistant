@@ -42,6 +42,8 @@ internal static class EngineChecks
         SelfTests.Assert(BonusTaxCalculator.BonusSeparatedTax(36001m)==3390.10m,"奖金单独计税：36001 落入10%档");
         // 年终奖两方案对比（附件样例：工资30万、三险一金3.6万、专项附加2.4万、奖金5万）
         var plan=BonusTaxCalculator.Compare(300000m,36000m,24000m,0m,50000m);
+        SelfTests.Assert(BonusTaxCalculator.Compare(0m,0m,0m,0m,50000m).TaxMerge==0m,"并入方案：工资未用完的减除费用抵扣奖金");
+        SelfTests.Assert(BonusTaxCalculator.Compare(20000m,10000m,0m,0m,60000m).TaxMerge==300m,"并入方案：合并收入后再减除费用");
         SelfTests.Assert(plan.SalaryTaxableIncome==180000m,"样例：工资应纳税所得额 18万");
         SelfTests.Assert(plan.TaxMerge==29080m,"样例：方案A并入税额 29080");
         SelfTests.Assert(plan.TaxSeparate==23870m,"样例：方案B单独税额 23870");
@@ -64,14 +66,14 @@ internal static class EngineChecks
         var missingPdf=Path.Combine(request.WorkDirectory,"nope.pdf");
         var recR=WorkerOperations.Run(new WorkerRequest("finance-recognize",request.WorkDirectory,Inputs:[missingPdf]));
         SelfTests.Assert(recR.Invoices?.Count==0&&(recR.Errors?.Count??0)==1,"finance-recognize：失败票记入错误不中断");
-        // finance-export：按 序号_发票号 命名，识别失败（无对应 invoice）的用 未知
+        // finance-export：四段命名、非法字符转义和未知字段回退
         var p1=Path.Combine(request.WorkDirectory,"a.pdf");File.WriteAllBytes(p1,[1,2,3]);
         var p2=Path.Combine(request.WorkDirectory,"b.pdf");File.WriteAllBytes(p2,[4,5,6]);
         var inv=new Invoice(p1,"origin","hash","INV/001","2026-01-01","2026-01-01","消费日期","其他费用",100m,"测试公司",1,"",company.TaxNumber);
         var outDir=Path.Combine(request.WorkDirectory,"fin-export-out");
         var expR=WorkerOperations.Run(new WorkerRequest("finance-export",request.WorkDirectory,Inputs:[p1,p2],Invoices:[inv],Target:outDir));
-        SelfTests.Assert(File.Exists(Path.Combine(outDir,"1_INV_001.pdf"))&&File.Exists(Path.Combine(outDir,"2_未知.pdf")),"finance-export：序号_发票号命名，非法字符转义，失败用未知");
-        return new(Target:"30 项业务/配置检查通过");
+        SelfTests.Assert(File.Exists(Path.Combine(outDir,"01_INV_001_未知销方_100.00.pdf"))&&File.Exists(Path.Combine(outDir,"02_未知票号_未知销方_未知金额.pdf")),"finance-export：序号_发票号码_销方名称_总金额命名，缺失字段明确未知");
+        return new(Target:"32 项业务/配置检查通过");
     }
 }
 

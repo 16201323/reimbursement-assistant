@@ -37,14 +37,24 @@ public sealed class BonusCalculatorViewModel : ObservableObject
     public string NetMergeText => _plan is null ? "—" : Money(_plan.NetMerge);
     public string NetSeparateText => _plan is null ? "—" : Money(_plan.NetSeparate);
     public string SavingText => _plan is null ? "—" : Money(_plan.TaxSaving);
-    public bool MergeIsBetter => _plan is { BetterMerge: true };
-    public bool SeparateIsBetter => _plan is { BetterMerge: false };
+    private bool _bindingError;
+    public bool BindingError { get => _bindingError; set { if (Set(ref _bindingError, value)) RefreshValidation(); } }
+    private bool _overflowA;
+    private bool _overflowB;
+    public bool ResultsAvailable => !BindingError && !_overflowA && !_overflowB && new[] { Salary, Insurance, SpecialDeduction, OtherDeduction, Bonus, Total, BInsurance, BSpecial, BOther }.All(v => v >= 0);
+    public string InputMessage => ResultsAvailable ? "" : "请输入有效的非负金额；当前测算结果不可用。金额过大时请减小输入。";
+    public string Recommendation => _plan is null ? "" : _plan.TaxSaving == 0 ? "两种方案税额相同" : $"{(_plan.BetterMerge ? "方案 A" : "方案 B")} 更省税，可节省 {SavingText} 元";
+    private void RefreshValidation() { Notify(nameof(ResultsAvailable)); Notify(nameof(InputMessage)); }
+    public bool MergeIsBetter => _plan is { BetterMerge: true, TaxSaving: > 0 };
+    public bool SeparateIsBetter => _plan is { BetterMerge: false, TaxSaving: > 0 };
     public string BlindWarning => _plan is not { InBlindZone: true } p ? ""
         : $"注意：年终奖 {Money(_bonus)} 元落入盲区，建议按 {Money(p.SuggestedBonus)} 元发放，避免多发少得。";
 
     private void RecomputeA()
     {
-        Plan = BonusTaxCalculator.Compare(_salary, _insurance, _special, _other, _bonus);
+        try { Plan = BonusTaxCalculator.Compare(_salary, _insurance, _special, _other, _bonus); _overflowA = false; }
+        catch (OverflowException) { _overflowA = true; Plan = null; }
+        RefreshValidation(); Notify(nameof(Recommendation));
         Notify(nameof(TaxableIncomeText)); Notify(nameof(TaxMergeText)); Notify(nameof(TaxSeparateText));
         Notify(nameof(NetMergeText)); Notify(nameof(NetSeparateText)); Notify(nameof(SavingText));
         Notify(nameof(MergeIsBetter)); Notify(nameof(SeparateIsBetter)); Notify(nameof(BlindWarning));
@@ -73,7 +83,9 @@ public sealed class BonusCalculatorViewModel : ObservableObject
 
     private void RecomputeB()
     {
-        Split = BonusTaxCalculator.OptimalSplit(_total, _bInsurance, _bSpecial, _bOther);
+        try { Split = BonusTaxCalculator.OptimalSplit(_total, _bInsurance, _bSpecial, _bOther); _overflowB = false; }
+        catch (OverflowException) { _overflowB = true; Split = null; }
+        RefreshValidation();
         Notify(nameof(OptimalBonusText)); Notify(nameof(OptimalSalaryText)); Notify(nameof(OptimalTaxText));
         Notify(nameof(OptimalNetText)); Notify(nameof(SavingVsAllSalaryText));
         RebuildSplitRows();
@@ -89,7 +101,7 @@ public sealed class BonusCalculatorViewModel : ObservableObject
             var bonus = decimal.Round(_total * i / 24m, 2, MidpointRounding.AwayFromZero);
             var salary = _total - bonus;
             var taxable = BonusTaxCalculator.SalaryTaxableIncome(salary, _bInsurance, _bSpecial, _bOther);
-            var taxMerge = BonusTaxCalculator.YearIncomeTax(taxable + bonus);
+            var taxMerge = BonusTaxCalculator.YearIncomeTax(BonusTaxCalculator.SalaryTaxableIncome(_total, _bInsurance, _bSpecial, _bOther));
             var taxSeparate = BonusTaxCalculator.YearIncomeTax(taxable) + BonusTaxCalculator.BonusSeparatedTax(bonus);
             var tax = Math.Min(taxMerge, taxSeparate);
             var method = taxMerge <= taxSeparate ? "并入" : "单独";

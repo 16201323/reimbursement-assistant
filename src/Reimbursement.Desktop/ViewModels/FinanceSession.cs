@@ -48,6 +48,13 @@ public static class FinanceSession
         {
             _openWindows.RemoveAll(r => !r.TryGetTarget(out var target) || target == window);
         }
+        // 员工主窗可能从未显示：最后一个财务窗关闭后，不让隐藏主窗使进程滞留。
+        Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (Application.Current.ShutdownMode != ShutdownMode.OnExplicitShutdown &&
+                !HasOpenWindows && !Application.Current.Windows.OfType<Window>().Any(w => w.IsVisible))
+                Application.Current.Shutdown();
+        }));
     }
 
     public static bool HasOpenWindows

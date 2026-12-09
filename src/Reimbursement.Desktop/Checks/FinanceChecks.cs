@@ -48,16 +48,18 @@ internal static class FinanceChecks
         if (FinanceViewModel.SummarizeTaxRate(invSingle) != "13%") throw new InvalidOperationException("单档税率应显示 13%");
         if (FinanceViewModel.SummarizeTaxAmount(invSingle) != 13m.ToString("N2")) throw new InvalidOperationException("单档税额合计应为 13.00");
         var row = FinanceInvoiceRow.Success(1, invSingle);
-        if (row.AmountText != 113m.ToString("N2") || row.TaxRate != "13%" || row.TaxAmountText != 13m.ToString("N2"))
+        if (row.Kind != "普票" || row.AmountText != 113m.ToString("N2") || row.TaxRate != "13%" || row.TaxAmountText != 13m.ToString("N2"))
             throw new InvalidOperationException($"明细行取数错误：价税合计={row.AmountText} 税率={row.TaxRate} 税额={row.TaxAmountText}");
 
         var invMulti = invSingle with { Recognition = new InvoiceRecognitionInfo("增值税电子普通发票", "", "v1", "tesseract", Items(("a", 100m, 13m, "13%"), ("b", 50m, 4.5m, "9%"))) };
-        if (FinanceViewModel.SummarizeTaxRate(invMulti) != "多档") throw new InvalidOperationException("多档税率应显示「多档」");
+        if (FinanceViewModel.SummarizeTaxRate(invMulti) != "13% / 9%") throw new InvalidOperationException("多档税率应显示「多档」");
         if (FinanceViewModel.SummarizeTaxAmount(invMulti) != 17.5m.ToString("N2")) throw new InvalidOperationException("多档税额合计应为 17.50");
 
         var invEmpty = invSingle with { Recognition = new InvoiceRecognitionInfo("增值税电子普通发票", "", "v1", "tesseract", []) };
         if (FinanceViewModel.SummarizeTaxRate(invEmpty) != "—" || FinanceViewModel.SummarizeTaxAmount(invEmpty) != "—")
             throw new InvalidOperationException("无明细时税率/税额应为 —");
+
+        if (FinanceInvoiceRow.ShortKind("电子增值税专用发票") != "专票" || FinanceInvoiceRow.ShortKind("铁路电子客票") != "铁路" || FinanceInvoiceRow.ShortKind("未知票种") != "其他") throw new InvalidOperationException("票种简称映射不正确");
 
         // 4) 窗口 XAML 实例化（捕获符号名/资源/绑定加载错误）
         var size = new Size(1440, 900);
@@ -71,6 +73,7 @@ internal static class FinanceChecks
         preview.Show(); preview.UpdateLayout();
 
         // 4.5) 截图（仅 --capture）：往财务窗口灌合成数据，走真实 LoadDetail 填充明细表后截图
+        if (((FinanceViewModel)finance.DataContext).DialogOwner != finance) throw new InvalidOperationException("财务对话框必须属于当前财务窗口");
         if (capture)
         {
             var fvm = (FinanceViewModel)finance.DataContext;
@@ -104,6 +107,9 @@ internal static class FinanceChecks
             };
             fvm.Reimbursements.Add(row1);
             fvm.Reimbursements.Add(row2);
+            row1.IsSelected = true;
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            finance.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             fvm.SelectedReimbursement = row1; // 触发 LoadDetail 填充右侧明细表
             finance.Width = 1600; // 截图加宽，让「价税合计」列完整显示
             finance.UpdateLayout();
@@ -112,6 +118,11 @@ internal static class FinanceChecks
             CaptureWindow(bonus, "年终奖测算-两方案.png");
             bonus.Tabs.SelectedIndex = 1; // 切到「总包拆分」Tab
             bonus.UpdateLayout();
+            // 等待 DataGrid 的延迟列宽计算与数据绑定完成再截图。
+            bonus.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            bonus.UpdateLayout();
+            if (bonus.SplitGrid.Columns.Any(c => c.ActualWidth < 40))
+                throw new InvalidOperationException("拆分表列宽未正常布局");
             CaptureWindow(bonus, "年终奖测算-总包拆分.png");
 
             CaptureWindow(print, "打印对话框.png");
@@ -121,8 +132,18 @@ internal static class FinanceChecks
         var model = new MainViewModel(true); model.LoadScenario("空列表");
         var startup = new Views.StartupWindow(model);
         startup.Show(); startup.UpdateLayout();
-        var entries = (System.Windows.FrameworkElement)startup.FindName("FinanceEntries");
+        var access = new Views.FinanceAccessWindow();
+        access.Show(); access.UpdateLayout();
+        var entries = (System.Windows.FrameworkElement)access.FindName("FinanceEntries");
         if (entries.IsEnabled) throw new InvalidOperationException("未登录时财务入口应禁用");
+        if (capture) CaptureWindow(access, "财务入口-登录.png");
+        if (FinanceSession.Login("yz", "wrong")) throw new InvalidOperationException("错误密码不能登录");
+        if (!FinanceSession.Login("yz", "16204")) throw new InvalidOperationException("正确密码应登录");
+        var authenticatedAccess = new Views.FinanceAccessWindow(); authenticatedAccess.Show(); authenticatedAccess.UpdateLayout();
+        if (((FrameworkElement)authenticatedAccess.FindName("FinanceEntries")).Visibility != Visibility.Visible) throw new InvalidOperationException("本次运行已登录应直接展示功能选择");
+        if (capture) CaptureWindow(authenticatedAccess, "财务入口-功能.png");
+        authenticatedAccess.Close(); FinanceSession.Logout();
+
 
         // 6) 打印渲染管线：用 PdfPig 生成一张 A4 PDF，验证 PDFium 能在本进程加载并渲染（打印依赖的核心路径）。
         var smokePdf = Path.Combine(Path.GetTempPath(), "chengwei-print-smoke.pdf");
@@ -139,7 +160,7 @@ internal static class FinanceChecks
         }
         finally { try { File.Delete(smokePdf); } catch { } }
 
-        preview.Close(); print.Close(); bonus.Close(); finance.Close(); startup.Close();
+        access.Close(); preview.Close(); print.Close(); bonus.Close(); finance.Close(); startup.Close();
         return "PASS 财务窗口 XAML 实例化、年终奖数值（29080/23870/5210）、盲区与总包拆分、发票明细税率/税额/价税合计取数、登录入口初始态、PDFium 打印渲染管线\n";
     }
 

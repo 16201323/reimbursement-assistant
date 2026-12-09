@@ -18,6 +18,14 @@ public partial class App : Application
             ShutdownMode=ShutdownMode.OnLastWindowClose;
         }
         Services.LocalFiles.CleanupAbandonedTasks();
+        if (e.Args.Length == 3 && e.Args[0] == "--finance-test")
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Directory.CreateDirectory(e.Args[2]);
+            try { await Checks.FinanceWorkflowChecks.RunAsync(e.Args[1], e.Args[2]); Shutdown(0); }
+            catch (Exception ex) { File.AppendAllText(Path.Combine(e.Args[2], "workflow.txt"), ex.ToString()); Shutdown(1); }
+            return;
+        }
         if (e.Args.Length == 3 && e.Args[0] == "--correction-test")
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -95,6 +103,9 @@ public partial class App : Application
                 update.Close(); main.Close();
                 text += "PASS 主窗口、预览和更新窗口 XAML 实例化与布局\n";
                 text += Checks.FinanceChecks.Run(e.Args.Contains("--capture"));
+                text += await Checks.PdfPreviewChecks.RunAsync();
+                text += Checks.FinanceNavigationChecks.Run();
+                text += await Checks.TaxToolsChecks.RunAsync(e.Args.Contains("--capture"));
             }
             catch (Exception ex) { failures++; text += "FAIL XAML: " + ex + "\n"; }
             File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "state-checks.txt"), text);
@@ -111,12 +122,7 @@ public partial class App : Application
         // 启动时仅显示启动页，选择后关闭启动页再进入主界面；两个窗口互斥，不同时出现。
         // 演示模式保持旧行为直接进主界面；启动页被直接关闭视为放弃，结束程序。
         if(e.Args.Contains("--demo"))window.Show();
-        else if(new Views.StartupWindow(window.Model).ShowDialog()!=true)
-        {
-            // 财务专用窗口（报销单处理 / 年终奖测算）从启动页打开后可独立使用；若仍有财务窗口开着则保持程序运行，不退出。
-            if (!FinanceSession.HasOpenWindows) Shutdown();
-        }
-        else window.Show();
+        else Services.ApplicationNavigation.ShowStartup();
         var failedUpdate=Path.Combine(SettingsStore.Root,"Updates","last-install-failure.json");
         if(File.Exists(failedUpdate))try
         {

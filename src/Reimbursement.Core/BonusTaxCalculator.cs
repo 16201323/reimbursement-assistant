@@ -92,7 +92,7 @@ public static class BonusTaxCalculator
     public static BonusPlanResult Compare(decimal salary, decimal insurance, decimal specialDeduction, decimal otherDeduction, decimal bonus)
     {
         var taxable = SalaryTaxableIncome(salary, insurance, specialDeduction, otherDeduction);
-        var taxMerge = YearIncomeTax(taxable + bonus);                       // 方案 A：并入综合所得
+        var taxMerge = YearIncomeTax(SalaryTaxableIncome(salary + bonus, insurance, specialDeduction, otherDeduction));
         var taxSeparate = YearIncomeTax(taxable) + BonusSeparatedTax(bonus); // 方案 B：工资 + 奖金单独计税
         var gross = salary + bonus - insurance;                              // 税后到手基数（工资+奖金−个人承担三险一金）
         var inBlind = IsInBlindZone(bonus, out var suggested);
@@ -121,7 +121,7 @@ public static class BonusTaxCalculator
             var bonus = Math.Round(total * i / 24m, 2, MidpointRounding.AwayFromZero);
             var salary = total - bonus;
             var taxable = SalaryTaxableIncome(salary, insurance, specialDeduction, otherDeduction);
-            var taxMerge = YearIncomeTax(taxable + bonus);
+            var taxMerge = YearIncomeTax(SalaryTaxableIncome(total, insurance, specialDeduction, otherDeduction));
             var taxSeparate = YearIncomeTax(taxable) + BonusSeparatedTax(bonus);
             var tax = Math.Min(taxMerge, taxSeparate);
             if (tax < bestTax) { bestTax = tax; bestBonus = bonus; }

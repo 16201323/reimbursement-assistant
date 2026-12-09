@@ -14,6 +14,19 @@ public sealed class FinanceViewModel : ObservableObject
     private readonly WorkerClient _worker = new();
     private readonly string _taskDirectory;
     private CancellationTokenSource? _operation;
+    private readonly Window? _dialogOwner;
+    internal Window DialogOwner => _dialogOwner ?? throw new InvalidOperationException("财务窗口尚未就绪");
+    private readonly System.Diagnostics.Stopwatch _elapsed = new();
+    private readonly System.Windows.Threading.DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    public string ElapsedText => $"{_elapsed.Elapsed.TotalSeconds:0} 秒";
+    public string SelectionSummary => $"已选 {Reimbursements.Count(r => r.IsSelected && r.CanOperate)} 份 / 共 {Reimbursements.Where(r => r.IsSelected && r.CanOperate).Sum(r => r.PdfCount)} 张 PDF";
+    private void RefreshSelection()
+    {
+        Notify(nameof(SelectionSummary)); Notify(nameof(ReimbursementCount));
+        ExportSelectedCommand.NotifyCanExecuteChanged(); PrintSelectedCommand.NotifyCanExecuteChanged();
+    }
+    // 已导入报销单的规范化完整原始路径集合：跨次导入按路径+文件名去重，同一文件不重复入列表
+    private readonly HashSet<string> _importedKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public ObservableCollection<FinanceReimbursementRow> Reimbursements { get; } = [];
     public ObservableCollection<FinanceInvoiceRow> Invoices { get; } = [];
@@ -21,22 +34,38 @@ public sealed class FinanceViewModel : ObservableObject
     public bool DetailEmpty => Invoices.Count == 0;
     public string? SelectedReimbursementName => SelectedReimbursement?.FileName;
 
-    public FinanceViewModel()
+    public FinanceViewModel(Window? dialogOwner = null)
     {
+        _dialogOwner = dialogOwner;
         _taskDirectory = LocalFiles.NewTaskDirectory();
-        ImportFilesCommand = new RelayCommand(async _ => await PickAndImportFilesAsync());
-        ImportFolderCommand = new RelayCommand(async _ => await PickAndImportFolderAsync());
+        _timer.Tick += (_, _) => Notify(nameof(ElapsedText));
+        ImportFilesCommand = new RelayCommand(async _ => await SafeCommandAsync(PickAndImportFilesAsync), _ => !IsBusy);
+        ImportFolderCommand = new RelayCommand(async _ => await SafeCommandAsync(PickAndImportFolderAsync), _ => !IsBusy);
         SelectAllCommand = new RelayCommand(_ => { foreach (var r in Reimbursements) if (r.CanOperate) r.IsSelected = true; });
         ClearSelectionCommand = new RelayCommand(_ => { foreach (var r in Reimbursements) r.IsSelected = false; });
-        ExportSelectedCommand = new RelayCommand(async _ => await ExportSelectedAsync(), _ => Reimbursements.Any(r => r.IsSelected && r.IsRecognized));
-        PrintSelectedCommand = new RelayCommand(async _ => await PrintSelectedAsync(), _ => Reimbursements.Any(r => r.IsSelected && r.ExtractedPdfs is { Count: > 0 }));
-        RecognizeCommand = new RelayCommand(async p => await RecognizeRowAsync(p as FinanceReimbursementRow));
-        ExportRowCommand = new RelayCommand(async p => await ExportRowAsync(p as FinanceReimbursementRow));
-        PrintRowCommand = new RelayCommand(async p => await PrintRowAsync(p as FinanceReimbursementRow));
+        ExportSelectedCommand = new RelayCommand(async _ => await SafeCommandAsync(ExportSelectedAsync), _ => !IsBusy && Reimbursements.Any(r => r.IsSelected && r.CanOperate));
+        PrintSelectedCommand = new RelayCommand(async _ => await SafeCommandAsync(PrintSelectedAsync), _ => !IsBusy && Reimbursements.Any(r => r.IsSelected && r.CanOperate));
+        RecognizeCommand = new RelayCommand(async p => await SafeCommandAsync(() => RecognizeRowAsync(p as FinanceReimbursementRow)), p => !IsBusy && p is FinanceReimbursementRow { CanOperate: true });
+        ExportRowCommand = new RelayCommand(async p => await SafeCommandAsync(() => ExportRowAsync(p as FinanceReimbursementRow)), p => !IsBusy && p is FinanceReimbursementRow { CanOperate: true });
+        PrintRowCommand = new RelayCommand(async p => await SafeCommandAsync(() => PrintRowAsync(p as FinanceReimbursementRow)), p => !IsBusy && p is FinanceReimbursementRow { CanOperate: true });
         PreviewInvoiceCommand = new RelayCommand(p => PreviewRequested?.Invoke(p as FinanceInvoiceRow));
+        ExportInvoiceCommand = new RelayCommand(async p => await SafeCommandAsync(() => PickAndExportInvoiceAsync(p as FinanceInvoiceRow)), p => !IsBusy && p is FinanceInvoiceRow { CanPreview: true });
+        PrintInvoiceCommand = new RelayCommand(p => { if (p is FinanceInvoiceRow row) InvoicePrintRequested?.Invoke(row); }, p => !IsBusy && p is FinanceInvoiceRow { CanPreview: true });
         CancelCommand = new RelayCommand(_ => _operation?.Cancel(), _ => IsBusy);
-        Reimbursements.CollectionChanged += (_, _) => Notify(nameof(ReimbursementCount));
+        Reimbursements.CollectionChanged += (_, e) =>
+        {
+            if (e.NewItems != null) foreach (FinanceReimbursementRow row in e.NewItems)
+                row.PropertyChanged += (_, _) => RefreshSelection();
+            RefreshSelection();
+        };
         Invoices.CollectionChanged += (_, _) => Notify(nameof(DetailEmpty));
+    }
+
+    private async Task SafeCommandAsync(Func<Task> action)
+    {
+        try { await action(); }
+        catch (OperationCanceledException) { End("已取消"); }
+        catch (Exception ex) { Notice = UserMessage.From(ex); LocalFiles.Log("财务操作失败", ex); End("操作失败"); }
     }
 
     // ===== 命令 =====
@@ -50,10 +79,14 @@ public sealed class FinanceViewModel : ObservableObject
     public RelayCommand ExportRowCommand { get; }
     public RelayCommand PrintRowCommand { get; }
     public RelayCommand PreviewInvoiceCommand { get; }
+    public RelayCommand ExportInvoiceCommand { get; }
+    public RelayCommand PrintInvoiceCommand { get; }
     public RelayCommand CancelCommand { get; }
 
     public event Action<FinanceInvoiceRow?>? PreviewRequested;
-    public event Action? PrintDialogRequested;
+    public event Action<List<FinanceReimbursementRow>>? PrintDialogRequested;
+    public event Action<FinanceInvoiceRow>? InvoicePrintRequested;
+    public event Action<string>? WarningRequested;
 
     // ===== 状态 =====
     private bool _isBusy;
@@ -82,8 +115,7 @@ public sealed class FinanceViewModel : ObservableObject
                 Notify(nameof(SelectedReimbursementName));
                 LoadDetail(value);
                 // 选中合法报销单时懒加载提取（仅取内嵌 PDF 数量，不识别），便于左侧显示张数
-                if (value is { CanOperate: true } row && row.ExtractedPdfs == null && !IsBusy)
-                    _ = ExtractRowAsync(row);
+
             }
         }
     }
@@ -91,12 +123,14 @@ public sealed class FinanceViewModel : ObservableObject
     private void Begin(string stage)
     {
         _operation?.Dispose(); _operation = new();
+        _elapsed.Restart(); _timer.Start(); Notify(nameof(ElapsedText));
         IsBusy = true; IsIndeterminate = true; Progress = 0; Status = stage; Notice = "";
     }
     private void End(string status)
     {
+        _elapsed.Stop(); _timer.Stop(); Notify(nameof(ElapsedText));
         IsBusy = false; IsIndeterminate = false; Progress = 0; Status = status;
-        TotalPdfCount = Reimbursements.Sum(r => r.PdfCount);
+        TotalPdfCount = Reimbursements.Sum(r => r.PdfCount); RefreshSelection();
     }
     private void WorkerProgress(string stage, int done, int total) => Application.Current.Dispatcher.BeginInvoke(new Action(() =>
     {
@@ -119,9 +153,9 @@ public sealed class FinanceViewModel : ObservableObject
         Exception? error = null; WorkerResult? result = null;
         try
         {
-            result = await _worker.RunAsync(request, _operation!.Token, WorkerProgress).WaitAsync(_operation.Token);
+            result = await _worker.RunAsync(request, _operation!.Token, WorkerProgress);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { End("已取消"); throw; }
         catch (AggregateException ae) { error = ae.Flatten().InnerExceptions.FirstOrDefault(); }
         catch (Exception ex) { error = ex; }
         End(error == null ? "处理完成" : "处理失败");
@@ -130,41 +164,74 @@ public sealed class FinanceViewModel : ObservableObject
     }
 
     // ===== 导入（扫描）=====
-    public async Task PickAndImportFilesAsync()
+    public Task PickAndImportFilesAsync() => PickAndImportAsync(false);
+    public Task PickAndImportFolderAsync() => PickAndImportAsync(true);
+    private async Task PickAndImportAsync(bool folders)
     {
         if (IsBusy) return;
-        var picker = new Microsoft.Win32.OpenFileDialog
+        try
         {
-            Title = "选择报销单（xlsx）或压缩包（zip / rar）",
-            Filter = "报销单与压缩包|*.xlsx;*.zip;*.rar|Excel 报销单|*.xlsx|压缩包|*.zip;*.rar|所有文件|*.*",
-            Multiselect = true, CheckFileExists = true,
-        };
-        if (picker.ShowDialog(Application.Current.MainWindow) != true) return;
-        await ImportAsync(picker.FileNames);
-    }
-    public async Task PickAndImportFolderAsync()
-    {
-        if (IsBusy) return;
-        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "选择包含报销单的文件夹" };
-        if (picker.ShowDialog(Application.Current.MainWindow) != true) return;
-        await ImportAsync([picker.FolderName]);
+            var paths = NativeImportDialog.Select(DialogOwner, folders, finance: true);
+            if (paths.Length > 0) await ImportAsync(paths);
+        }
+        catch (Exception ex) { Notice = UserMessage.From(ex); LocalFiles.Log("财务文件选择失败", ex); }
     }
     public async Task ImportAsync(string[] inputs)
     {
         if (IsBusy || inputs.Length == 0) return;
         try
         {
-            var result = await RunAsync(new WorkerRequest("finance-scan", _taskDirectory, Inputs: inputs));
+            // 去重：直接挑选的文件在扫描前即可按完整路径过滤掉已导入项；
+            // 文件夹内容未知，留到扫描后用 Worker 回传的原始路径过滤。本次重复挑选也一并去重。
+            int preSkipped = 0;
+            var toScan = new List<string>();
+            var seenThisBatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var input in inputs)
+            {
+                if (!File.Exists(input) && !Directory.Exists(input)) continue;
+                if (Directory.Exists(input)) { toScan.Add(input); continue; }
+                var key = NormalizeKey(input);
+                if (_importedKeys.Contains(key) || !seenThisBatch.Add(key)) { preSkipped++; continue; }
+                toScan.Add(input);
+            }
+            if (toScan.Count == 0)
+            {
+                Notice = preSkipped > 0 ? $"所选文件均已导入，已跳过 {preSkipped} 个。" : "没有可导入的文件。";
+                return;
+            }
+
+            var result = await RunAsync(new WorkerRequest("finance-scan", _taskDirectory, Inputs: [.. toScan]));
+            int dupSkipped = 0;
             foreach (var file in result.Files ?? [])
-                Reimbursements.Add(new FinanceReimbursementRow { Source = file, FileName = Path.GetFileName(file.Origin), Status = "合法", StatusColor = "#6AD4CE", CanOperate = true });
+            {
+                // Worker 在 Sources 末尾回传了该报销单在磁盘上的原始完整路径
+                var key = NormalizeKey(file.Sources?.LastOrDefault() ?? file.Path);
+                if (!_importedKeys.Add(key)) { dupSkipped++; continue; } // 已导入（跨次或本次），跳过
+                var importedRow = new FinanceReimbursementRow { Source = file, FileName = Path.GetFileName(file.Origin), SourceDetail = file.Origin, Status = "合法", StatusColor = "#6AD4CE", CanOperate = true };
+                Reimbursements.Add(importedRow);
+                await ExtractRowAsync(importedRow);
+            }
             foreach (var err in result.Errors ?? [])
-                Reimbursements.Add(new FinanceReimbursementRow { FileName = Path.GetFileName(err.Origin), SourceDetail = err.Message, Status = "异常", StatusColor = "#D9534F", CanOperate = false });
-            var valid = (result.Files?.Count ?? 0); var invalid = (result.Errors?.Count ?? 0);
-            Notice = $"扫描完成：合法报销单 {valid} 份，异常 {invalid} 份。";
+            {
+                var occupied = err.Message.StartsWith("文件被其它程序占用", StringComparison.Ordinal);
+                Reimbursements.Add(new FinanceReimbursementRow { FileName = Path.GetFileName(err.Origin), SourceDetail = err.Message, Status = occupied ? "文件占用" : "导入失败", StatusColor = occupied ? "#E0A83C" : "#D9534F", CanOperate = false });
+            }
+            var valid = (result.Files?.Count ?? 0) - dupSkipped; var invalid = (result.Errors?.Count ?? 0);
+            var skipTotal = preSkipped + dupSkipped;
+            Notice = $"扫描完成：已导入 {valid} 份，未导入 {invalid} 份" + (skipTotal > 0 ? $"，已跳过重复 {skipTotal} 份。" : "。");
             End($"扫描完成：共 {valid + invalid} 项");
+            var occupiedFiles = (result.Errors ?? []).Where(e => e.Message.StartsWith("文件被其它程序占用", StringComparison.Ordinal)).ToList();
+            if (occupiedFiles.Count > 0) WarningRequested?.Invoke("以下报销单暂时被独占，未进行发票识别。请在 Excel/WPS 中关闭后重新导入：\n" + string.Join("\n", occupiedFiles.Select(e => e.Origin)));
         }
         catch (OperationCanceledException) { End("已取消扫描"); }
         catch (Exception) { End("扫描失败，请查看提示"); }
+    }
+
+    // 规范化为绝对完整路径并去除末尾分隔符，作为按“路径+文件名”去重的键（路径不区分大小写，与 Windows 一致）
+    private static string NormalizeKey(string path)
+    {
+        try { return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+        catch { return path; }
     }
 
     // ===== 提取内嵌 PDF（懒加载，选中时触发一次）=====
@@ -176,10 +243,10 @@ public sealed class FinanceViewModel : ObservableObject
             var result = await RunAsync(new WorkerRequest("finance-extract", _taskDirectory) { File = row.Source.Path });
             row.ExtractedPdfs = result.Files ?? [];
             row.PdfCount = row.ExtractedPdfs.Count;
-            TotalPdfCount = Reimbursements.Sum(r => r.PdfCount);
+            TotalPdfCount = Reimbursements.Sum(r => r.PdfCount); RefreshSelection();
         }
-        catch (OperationCanceledException) { }
-        catch (Exception) { row.Status = "提取失败"; row.StatusColor = "#D9534F"; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { row.Status = "提取失败"; row.SourceDetail = ex.Message; row.StatusColor = "#D9534F"; row.CanOperate = false; }
     }
 
     // ===== 识别（提取 + 识别）=====
@@ -220,45 +287,92 @@ public sealed class FinanceViewModel : ObservableObject
             var err = row.RecognizeErrors?.FirstOrDefault(e => string.Equals(e.Path, pdf.Path, StringComparison.OrdinalIgnoreCase));
             if (inv != null) Invoices.Add(FinanceInvoiceRow.Success(idx, inv));
             else if (err != null) Invoices.Add(FinanceInvoiceRow.Fail(idx, err));
-            else Invoices.Add(FinanceInvoiceRow.Unknown(idx, pdf.Origin));
+            else Invoices.Add(FinanceInvoiceRow.Unknown(idx, pdf.Path));
+            Invoices[^1].PdfSha256 = pdf.Sha256;
+            Invoices[^1].ExportName = FinancePdfNames.Format(idx, pdf.FinanceMetadata);
         }
     }
 
     // ===== 导出 =====
+    private async Task PickAndExportInvoiceAsync(FinanceInvoiceRow? row)
+    {
+        if (IsBusy || row is not { CanPreview: true }) return;
+        var picker = new Microsoft.Win32.SaveFileDialog { Title = "导出此张发票 PDF", Filter = "PDF 发票|*.pdf", DefaultExt = ".pdf", AddExtension = true, FileName = InvoiceExportName(row), OverwritePrompt = true };
+        if (picker.ShowDialog(DialogOwner) == true) await ExportInvoiceToAsync(row, picker.FileName);
+    }
+
+    internal static string InvoiceExportName(FinanceInvoiceRow row)
+        => row.ExportName.Length > 0 ? row.ExportName : FinancePdfNames.Format(row.Index, new FinanceInvoiceMetadata(row.SourceInvoice?.Number ?? "", "", row.SourceInvoice?.Amount));
+
+    internal async Task ExportInvoiceToAsync(FinanceInvoiceRow row, string target)
+    {
+        if (IsBusy || row.PdfPath == null) return;
+        Begin("导出单张发票 PDF");
+        var token = _operation!.Token;
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            if (string.Equals(Path.GetFullPath(row.PdfPath), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("导出位置不能覆盖缓存原件，请选择其它位置。");
+            await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                var bytes = File.ReadAllBytes(row.PdfPath);
+                if (string.IsNullOrEmpty(row.PdfSha256) || Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) != row.PdfSha256)
+                    throw new InvalidDataException("PDF 缓存校验失败，请重新导入报销单。");
+                File.WriteAllBytes(temporary, bytes);
+                token.ThrowIfCancellationRequested();
+                File.Move(temporary, target, true);
+            }, token);
+            Notice = "已导出此张发票 PDF：" + target;
+            End("导出完成");
+        }
+        catch (OperationCanceledException) { End("已取消导出"); throw; }
+        catch (Exception ex) { Notice = UserMessage.From(ex); End("导出失败"); throw; }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
     public async Task ExportRowAsync(FinanceReimbursementRow? row)
     {
-        if (IsBusy || row is not { CanOperate: true, IsRecognized: true, ExtractedPdfs: { Count: > 0 } }) return;
+        if (IsBusy || row is not { CanOperate: true }) return;
         var picker = new Microsoft.Win32.OpenFolderDialog { Title = "选择导出目标文件夹" };
-        if (picker.ShowDialog(Application.Current.MainWindow) != true) return;
+        if (picker.ShowDialog(DialogOwner) != true) return;
         await ExportRowsToAsync([row], picker.FolderName);
     }
     public async Task ExportSelectedAsync()
     {
-        var rows = Reimbursements.Where(r => r.IsSelected && r.IsRecognized && r.ExtractedPdfs is { Count: > 0 }).ToList();
-        if (rows.Count == 0) { Notice = "请先勾选已识别的报销单。"; return; }
+        if (IsBusy) return;
+        var rows = Reimbursements.Where(r => r.IsSelected && r.CanOperate).ToList();
+        if (rows.Count == 0) { Notice = "请先勾选合法的报销单。"; return; }
         var picker = new Microsoft.Win32.OpenFolderDialog { Title = "选择导出目标文件夹（每份报销单将建独立子文件夹）" };
-        if (picker.ShowDialog(Application.Current.MainWindow) != true) return;
+        if (picker.ShowDialog(DialogOwner) != true) return;
         await ExportRowsToAsync(rows, picker.FolderName);
     }
-    private async Task ExportRowsToAsync(List<FinanceReimbursementRow> rows, string targetRoot)
+    internal async Task ExportRowsToAsync(List<FinanceReimbursementRow> rows, string targetRoot)
     {
         try
         {
             foreach (var row in rows)
             {
-                _operation?.Token.ThrowIfCancellationRequested();
+                if (row.ExtractedPdfs == null) await ExtractRowAsync(row);
+                if (row.ExtractedPdfs is not { Count: > 0 }) throw new InvalidDataException("该报销单未能提取 PDF");
                 var sub = Path.Combine(targetRoot, SanitizeFileName(Path.GetFileNameWithoutExtension(row.FileName)));
+                var baseSub = sub;
+                for (int suffix = 2; Directory.Exists(sub) || File.Exists(sub); suffix++) sub = baseSub + "_" + suffix;
                 Directory.CreateDirectory(sub);
+                foreach (var pdf in row.ExtractedPdfs)
+                    if (InvoicesHash(pdf.Path) != pdf.Sha256) throw new InvalidDataException("PDF 缓存校验失败，请重新导入报销单");
                 var inputs = row.ExtractedPdfs!.Select(f => f.Path).ToArray();
                 await RunAsync(new WorkerRequest("finance-export", _taskDirectory, Inputs: inputs) { Invoices = row.RecognizedInvoices, Target = sub });
             }
             Notice = $"已导出 {rows.Count} 份报销单到：{targetRoot}";
             End("导出完成");
-            try { LocalFiles.Open(targetRoot, true); } catch (Exception) { }
+
         }
         catch (OperationCanceledException) { End("已取消导出"); }
         catch (Exception) { End("导出失败，请查看提示"); }
     }
+    private static string InvoicesHash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
     private static string SanitizeFileName(string name)
     {
         foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
@@ -276,7 +390,7 @@ public sealed class FinanceViewModel : ObservableObject
     {
         if (IsBusy) return;
         if (SelectedPdfPaths().Count == 0) { Notice = "请先勾选含发票 PDF 的报销单。"; return; }
-        PrintDialogRequested?.Invoke();
+        PrintDialogRequested?.Invoke(Reimbursements.Where(r => r.IsSelected && r.CanOperate).ToList());
     }
     // 窗口层在用户确认打印机 / 份数后调用：打印进度回写到状态栏。
     public async Task RunPrintAsync(List<string> paths, string? printer, int copies)
@@ -290,8 +404,8 @@ public sealed class FinanceViewModel : ObservableObject
         }));
         try
         {
-            await PrintService.PrintAsync(paths, printer, copies, progress, _operation!.Token);
-            Notice = $"已发送 {paths.Count} 张到「{printer ?? "默认打印机"}」。";
+            var printedPages = await Task.Run(() => PrintService.PrintAsync(paths, printer, copies, progress, _operation!.Token), _operation!.Token);
+            Notice = $"已提交 {printedPages} 页到「{printer ?? "默认打印机"}」。";
             End("打印完成");
         }
         catch (OperationCanceledException) { End("已取消打印"); }
@@ -300,24 +414,26 @@ public sealed class FinanceViewModel : ObservableObject
     public async Task PrintRowAsync(FinanceReimbursementRow? row)
     {
         if (IsBusy || row?.ExtractedPdfs is not { Count: > 0 }) return;
-        await RunPrintAsync(row.ExtractedPdfs.Select(f => f.Path).ToList(), null, 1);
+        PrintDialogRequested?.Invoke([row]);
+        await Task.CompletedTask;
     }
 
     // 窗口关闭时清理：取消操作、删除本 VM 拥有的任务目录（仅删除本目录，不动主窗口任务）。
     public async Task ShutdownAsync()
     {
         _operation?.Cancel();
-        try { await WorkerClient.StopAllAsync(); } catch (Exception) { }
+        _timer.Stop();
+        await Task.CompletedTask;
         try { Directory.Delete(_taskDirectory, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    // 税率 / 税额聚合：发票可能含多个明细行，税率取众数（多档显示「多档」），税额为各行合计。
+    // 多税率展示实际档位，税额为各行合计。
     public static string SummarizeTaxRate(Invoice inv)
     {
         var items = inv.Recognition?.Items;
         if (items is not { Length: > 0 }) return "—";
         var rates = items.Select(i => i.TaxTreatment).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.Ordinal).ToArray();
-        return rates.Length switch { 0 => "—", 1 => rates[0], _ => "多档" };
+        return rates.Length switch { 0 => "—", 1 => rates[0], _ => string.Join(" / ", rates) };
     }
     public static string SummarizeTaxAmount(Invoice inv)
     {
@@ -367,6 +483,8 @@ public sealed class FinanceInvoiceRow : ObservableObject
     public string Status { get; init; } = "";
     public string StatusColor { get; init; } = "#B1C1CF";
     public string? PdfPath { get; init; }
+    public string PdfSha256 { get; set; } = "";
+    public string ExportName { get; set; } = "";
     public bool CanPreview => !string.IsNullOrEmpty(PdfPath);
     public Invoice? SourceInvoice { get; init; }
 
@@ -374,7 +492,7 @@ public sealed class FinanceInvoiceRow : ObservableObject
     {
         Index = index,
         Number = string.IsNullOrEmpty(inv.Number) ? "（无发票号）" : inv.Number,
-        Kind = inv.Recognition?.Kind ?? inv.Category ?? "—",
+        Kind = ShortKind(inv.Recognition?.Kind),
         TaxRate = FinanceViewModel.SummarizeTaxRate(inv),
         TaxAmountText = FinanceViewModel.SummarizeTaxAmount(inv),
         AmountText = inv.Amount.ToString("N2"),
@@ -391,6 +509,8 @@ public sealed class FinanceInvoiceRow : ObservableObject
         Kind = "—", TaxRate = "—", TaxAmountText = "—", AmountText = "—", IssueDate = "—",
         Status = err.Message, StatusColor = "#D9534F", PdfPath = err.Path,
     };
+    internal static string ShortKind(string? kind)
+        => kind?.Contains("铁路") == true ? "铁路" : kind?.Contains("专用") == true ? "专票" : kind?.Contains("普通") == true ? "普票" : "其他";
     public static FinanceInvoiceRow Unknown(int index, string origin) => new()
     {
         Index = index, Number = Path.GetFileName(origin), Kind = "—",

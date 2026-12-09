@@ -47,9 +47,11 @@ public static class PrintService
         {
             foreach (var pdf in pdfPaths)
             {
-                if (!File.Exists(pdf)) continue;
+                token.ThrowIfCancellationRequested();
+                if (!File.Exists(pdf)) throw new FileNotFoundException("待打印 PDF 不存在", pdf);
                 int n;
-                try { n = Preview.GetPageCount(pdf); } catch { continue; } // 读不出的 PDF 跳过，不中断整批
+                n = Preview.GetPageCount(pdf);
+                if (n < 1) throw new InvalidDataException("待打印 PDF 无有效页面：" + Path.GetFileName(pdf));
                 for (int i = 0; i < n; i++) pages.Add((pdf, i));
             }
         }
@@ -60,7 +62,7 @@ public static class PrintService
         var printers = GetPrinters();
         var target = printerName;
         if (!string.IsNullOrEmpty(target) && !printers.Contains(target, StringComparer.OrdinalIgnoreCase))
-            target = DefaultPrinter();
+            throw new InvalidOperationException("所选打印机不可用，请重新选择。");
 
         // 3) 单次 PrintDocument 作业：所有页在一个作业里提交，避免打印机反复初始化。
         int idx = 0, done = 0;
@@ -68,6 +70,12 @@ public static class PrintService
         using var doc = new PrintDocument { PrintController = new StandardPrintController() }; // 静默，不弹系统打印对话框
         if (!string.IsNullOrEmpty(target)) doc.PrinterSettings.PrinterName = target;
 
+        doc.QueryPageSettings += (_, e) =>
+        {
+            if (idx >= pages.Count || token.IsCancellationRequested) { e.Cancel = true; return; }
+            using var page = Preview.RenderToBitmap(pages[idx].pdf, pages[idx].page, 200);
+            e.PageSettings.Landscape = page.Width > page.Height;
+        };
         doc.PrintPage += (_, e) =>
         {
             if (token.IsCancellationRequested || e.Graphics is null) { e.HasMorePages = false; return; }
@@ -76,7 +84,7 @@ public static class PrintService
             try
             {
                 bmp = Preview.RenderToBitmap(pdf, page, RenderMaxEdge);
-                e.PageSettings.Landscape = bmp.Width > bmp.Height; // 按页面宽高自动选纸方向
+
 
                 // 可打印区域：优先用驱动报告的 PrintableArea，无效时回退 MarginBounds（单位 1/100 英寸）。
                 var printable = e.PageSettings.PrintableArea;

@@ -74,9 +74,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if(!ConfirmLeave("返回启动页"))return;
         _errorsWindow?.Close();_updateWindow?.Close();Model.NewTask();
         Hide();
-        var entered=new Views.StartupWindow(Model).ShowDialog()==true;
-        if(entered){ Show(); Activate(); }
-        else { try{await Model.ShutdownAsync();}finally{_allowClose=true;Close();} }
+        Services.ApplicationNavigation.ShowStartup();
     }
     private async void Restart_Click(object sender,RoutedEventArgs e)
     {

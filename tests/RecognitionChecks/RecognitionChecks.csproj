@@ -7,6 +7,7 @@
     <ProjectReference Include="../../src/Reimbursement.Core/Reimbursement.Core.csproj" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <Compile Include="../../src/Reimbursement.Worker/Invoices.cs" Link="Invoices.cs" />
+    <Compile Include="../../src/Reimbursement.Worker/FinancePdfNames.cs" Link="FinancePdfNames.cs" />
     <Compile Include="../../src/Reimbursement.Worker/Recognition*.cs" Exclude="../../src/Reimbursement.Worker/RecognitionWorkbookCorrections.cs" Link="%(Filename)%(Extension)" />
     <None Include="../../src/Reimbursement.Worker/Native/pdfium.dll" Link="pdfium.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

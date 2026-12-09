@@ -4,10 +4,15 @@
  Background="{StaticResource SurfaceBrush}">
  <Grid>
   <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Background="#18232E">
-   <Image x:Name="PageImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+  <ScrollViewer x:Name="PreviewScroll" Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Background="#18232E"
+   PreviewMouseWheel="Preview_MouseWheel" PreviewMouseLeftButtonDown="Pan_Start" PreviewMouseMove="Pan_Move" PreviewMouseLeftButtonUp="Pan_End"
+   LostMouseCapture="Pan_LostCapture" SizeChanged="Viewport_SizeChanged" ScrollChanged="Viewport_ScrollChanged" Focusable="True"
+   AutomationProperties.Name="PDF 预览，可用滚轮缩放、按住左键拖动平移" ToolTip="滚轮缩放 · 按住左键拖动 · 底部按钮适应窗口">
+   <Grid Margin="24">
+   <Image x:Name="PageImage" Stretch="None" RenderOptions.BitmapScalingMode="HighQuality" HorizontalAlignment="Center" VerticalAlignment="Center">
     <Image.LayoutTransform><ScaleTransform x:Name="ZoomScale" ScaleX="1" ScaleY="1"/></Image.LayoutTransform>
    </Image>
+   </Grid>
   </ScrollViewer>
   <Border Grid.Row="1" Background="#202E3B" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,6">
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">

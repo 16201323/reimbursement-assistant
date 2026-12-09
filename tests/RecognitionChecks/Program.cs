@@ -1,6 +1,13 @@
 using System.Text.Json;
 using System.Diagnostics;
 
+if(args.Length == 2 && args[0] == "--finance-name")
+{
+    var metadata = FinancePdfNames.Read(args[1]);
+    Console.WriteLine(JsonSerializer.Serialize(new { metadata, filename = FinancePdfNames.Format(1, metadata) }));
+    return 0;
+}
+
 if(args.Length==3 && args[0]=="--long-amount")return LongAmountChecks.Run(args[1],args[2]);
 
 if (args.Length == 4 && args[0] == "--office-resave")
@@ -95,6 +102,19 @@ Check("房费认定住宿", () => Expect(Parse(Make("room")).Category == "住宿
 Check("住宿费认定住宿", () => Expect(Parse(Make("stay", ["*生产生活服务*住宿费"])).Category == "住宿费", "住宿费被错归其他"));
 Check("行程停车场不影响打车", () => { var i = Parse(Make("taxi", ["*交通运输服务*客运服务费"], passenger: true)); Expect(i.Category == "交通票据" && i.Date == "2026-12-03", "行程污染分类或日期错误"); });
 Check("卖方及备注不影响餐饮", () => Expect(Parse(Make("food", ["*生产生活服务*餐饮"], note: "住宿服务、汽油、停车")).Category == "其他费用", "备注污染分类"));
+Check("财务导出命名提取销方不混入购方", () =>
+{
+    var path = Make("finance-seller");
+    var metadata = FinancePdfNames.Read(path);
+    Expect(metadata.Seller == "测试酒店停车场销售公司", "销方提取错误：" + metadata.Seller);
+    Expect(metadata.Number.Length == 20 && metadata.Amount == 100m, "命名票号或价税合计错误");
+    Expect(FinancePdfNames.Format(3, metadata) == $"03_{metadata.Number}_测试酒店停车场销售公司_100.00.pdf", "完整导出名称不符");
+});
+Check("财务命名失败票仍独立提取可确认字段", () =>
+{
+    var metadata = FinancePdfNames.Read(Make("finance-missing-buyer", buyer: "", tax: ""));
+    Expect(metadata.Seller == "测试酒店停车场销售公司" && metadata.Number.Length == 20 && metadata.Amount == 100m, "缺购方时命名字段丢失：" + JsonSerializer.Serialize(metadata));
+});
 Check("缺失购方名称拒绝", () => Reject(Make("no-buyer", buyer: ""), "购买方名称"));
 Check("缺失购方税号不得取卖方税号", () => Reject(Make("no-tax", tax: ""), "购买方税号"));
 Check("异常税号长度拒绝", () => Reject(Make("short-tax", tax: "123456"), "购买方税号"));

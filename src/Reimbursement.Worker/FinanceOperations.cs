@@ -14,18 +14,56 @@ internal static partial class WorkerOperations
     // ===== 宽松合法性判定 =====
     // 合法报销单 = OOXML xlsx 可打开 + 含"已开票"工作表 + 能找到内嵌 OLE 附件。
     // 不校验日期连续性、金额勾稽、重复等（与 ReadHistory 严格模式区分）。
+    // 分层给出失败原因，避免把“文件被占用 / 缺工作表 / 无附件”笼统吞成一句误导提示。
     private static bool IsValidReimbursement(string path, out string reason)
     {
-        try
+        Dictionary<string, byte[]> p;
+        try { p = WorkbookPackage.Read(path); }                       // 非 OOXML / 损坏 / 占用未在拷贝阶段解决
+        catch (Exception ex) { reason = "不是合法报销单：文件无法打开（需为 .xlsx 且含已开票表）——" + ex.Message; return false; }
+        string sheet;
+        try { sheet = WorkbookPackage.SheetPart(p, "已开票"); }        // 无“已开票”工作表
+        catch { reason = "不是合法报销单：缺少“已开票”工作表"; return false; }
+        var xml = WorkbookPackage.Xml(p[sheet]);
+        if (!xml.Descendants(WorkbookPackage.M + "oleObject").Any())
+        { reason = "不是合法报销单：“已开票”表中无内嵌附件"; return false; }
+        reason = ""; return true;
+    }
+
+    // 抗占用拷贝：以 FileShare.ReadWrite|Delete 打开源文件并重试，容忍 WPS/Excel 的读取锁；
+    // 被独占（FileShare.None，常见于 WPS 正在保存）时给出明确“文件被占用”提示，
+    // 避免上层把共享冲突误判成“不是合法报销单”。
+    private static bool TryCopyResilient(string source, string dest, out string reason)
+    {
+        bool ownsDestination = false;
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            var p = WorkbookPackage.Read(path);                  // 非 OOXML zip 会抛异常
-            var sheet = WorkbookPackage.SheetPart(p, "已开票"); // 无"已开票"工作表会抛异常
-            var xml = WorkbookPackage.Xml(p[sheet]);
-            if (!xml.Descendants(WorkbookPackage.M + "oleObject").Any())
-            { reason = "已开票表中无内嵌附件"; return false; }
-            reason = ""; return true;
+            try
+            {
+                using var src = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("源报销单与缓存路径不能相同");
+                using var dst = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                ownsDestination = true;
+                src.CopyTo(dst);
+                reason = ""; return true;
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33 && attempt < 2) { System.Threading.Thread.Sleep(150); }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
+            {
+                reason = "文件被其它程序占用，请先在 Excel/WPS 中关闭该文件后再导入";
+                try { if (ownsDestination && File.Exists(dest)) File.Delete(dest); } catch { }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                reason = "无法读取文件：" + ex.Message;
+                try { if (ownsDestination && File.Exists(dest)) File.Delete(dest); } catch { }
+                return false;
+            }
         }
-        catch { reason = "不是合法报销单（需为 .xlsx 且含已开票表）"; return false; }
+        reason = "文件被其它程序占用，请先在 Excel/WPS 中关闭该文件后再导入";
+        try { if (ownsDestination && File.Exists(dest)) File.Delete(dest); } catch { }
+        return false;
     }
 
     // 在指定目录下生成不重名的文件路径：原名存在时依次追加 _2、_3 …
@@ -68,13 +106,19 @@ internal static partial class WorkerOperations
                 }
                 else if (Path.GetExtension(entry.Path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (IsValidReimbursement(entry.Path, out var reason))
+                    // 先抗占用拷贝到工作目录：源文件被 WPS/Excel 以读锁打开时也能读，
+                    // 独占锁则由 TryCopyResilient 给出明确“占用”提示，不再误报成“不是合法报销单”。
+                    var dest = UniquePath(r.WorkDirectory, Path.GetFileName(entry.Path));
+                    if (!TryCopyResilient(entry.Path, dest, out var copyReason))
+                    { errors.Add(new ImportProblem(entry.Origin, copyReason, entry.Path)); continue; }
+                    if (!IsValidReimbursement(dest, out var reason))
                     {
-                        var dest = UniquePath(r.WorkDirectory, Path.GetFileName(entry.Path));
-                        File.Copy(entry.Path, dest);
-                        result.Add(new DiscoveredFile(dest, entry.Origin, entry.Sources, Invoices.Hash(File.ReadAllBytes(dest))));
+                        try { File.Delete(dest); } catch { }
+                        errors.Add(new ImportProblem(entry.Origin, reason, entry.Path));
+                        continue;
                     }
-                    else { errors.Add(new ImportProblem(entry.Origin, reason, entry.Path)); }
+                    // Sources 末尾追加该报销单在磁盘上的原始完整路径，供 UI 层按路径+文件名去重
+                    result.Add(new DiscoveredFile(dest, entry.Origin, [.. entry.Sources, entry.Path], Invoices.Hash(File.ReadAllBytes(dest))));
                 }
                 else if (ArchiveFormats.Supports(entry.Path))
                 {
@@ -142,11 +186,13 @@ internal static partial class WorkerOperations
         // 排序：行升序 → 同行列升序，与报销单表格阅读顺序一致（上→下、左→右）
         var ordered = items.OrderBy(x => x.Row).ThenBy(x => x.Col).ToList();
         var files = new List<DiscoveredFile>();
+        var extractDirectory = Path.Combine(r.WorkDirectory, "pdf-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(extractDirectory);
         for (int i = 0; i < ordered.Count; i++)
         {
-            var path = Path.Combine(r.WorkDirectory, $"extract_{i + 1:0000}.pdf");
+            var path = Path.Combine(extractDirectory, $"extract_{i + 1:0000}.pdf");
             File.WriteAllBytes(path, ordered[i].Bytes);
-            files.Add(new DiscoveredFile(path, Path.GetFileName(xlsx), [$"R{ordered[i].Row}C{ordered[i].Col}"], Invoices.Hash(ordered[i].Bytes)));
+            files.Add(new DiscoveredFile(path, Path.GetFileName(xlsx), [$"R{ordered[i].Row}C{ordered[i].Col}"], Invoices.Hash(ordered[i].Bytes), FinancePdfNames.Read(path)));
         }
         return new WorkerResult(Files: files, Target: $"提取 {files.Count} 张 PDF");
     }
@@ -175,7 +221,7 @@ internal static partial class WorkerOperations
 
     // ===== finance-export：导出 PDF 到指定文件夹 =====
     // Inputs：已按行列排序的 PDF 路径；Invoices：识别结果（按 PDF 路径匹配发票号）；Target：目标文件夹。
-    // 命名规则：{序号}_{发票号}.pdf；识别失败无发票号的用 {序号}_未知.pdf。每单一个文件夹由 UI 层保证。
+    // 命名规则：序号_发票号码_销方名称_总金额.pdf，单票与批量同源；缺失字段明确标未知。
     private static WorkerResult FinanceExport(WorkerRequest r)
     {
         var inputs = r.Inputs ?? throw new InvalidDataException("未提供待导出 PDF");
@@ -187,9 +233,7 @@ internal static partial class WorkerOperations
         {
             Program.Progress("导出 PDF", i, inputs.Length);
             var inv = invoices.FirstOrDefault(x => string.Equals(x.Path, inputs[i], StringComparison.OrdinalIgnoreCase));
-            var number = inv != null && !string.IsNullOrWhiteSpace(inv.Number) ? inv.Number : "未知";
-            var safeNumber = string.Join("_", number.Split(Path.GetInvalidFileNameChars())); // 发票号清理为合法文件名
-            var dest = UniquePath(targetDir, $"{i + 1}_{safeNumber}.pdf");
+            var dest = UniquePath(targetDir, FinancePdfNames.Format(i + 1, FinancePdfNames.Read(inputs[i], inv)));
             File.Copy(inputs[i], dest, overwrite: true);
             files.Add(new DiscoveredFile(dest, Path.GetFileName(dest), []));
         }
