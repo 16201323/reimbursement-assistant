@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Reimbursement.Desktop.ViewModels;
+using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Writer;
 
 namespace Reimbursement.Desktop.Checks;
 
@@ -122,8 +124,23 @@ internal static class FinanceChecks
         var entries = (System.Windows.FrameworkElement)startup.FindName("FinanceEntries");
         if (entries.IsEnabled) throw new InvalidOperationException("未登录时财务入口应禁用");
 
+        // 6) 打印渲染管线：用 PdfPig 生成一张 A4 PDF，验证 PDFium 能在本进程加载并渲染（打印依赖的核心路径）。
+        var smokePdf = Path.Combine(Path.GetTempPath(), "chengwei-print-smoke.pdf");
+        try
+        {
+            var builder = new PdfDocumentBuilder();
+            builder.AddPage(PageSize.A4);
+            File.WriteAllBytes(smokePdf, builder.Build());
+            if (Preview.GetPageCount(smokePdf) != 1) throw new InvalidOperationException("打印渲染自检：PDF 页数应为 1");
+            using var bmp = Preview.RenderToBitmap(smokePdf, 0);
+            if (bmp is null || bmp.Width <= 0 || bmp.Height <= 0) throw new InvalidOperationException("打印渲染自检：渲染位图为空");
+            if (bmp.Height <= bmp.Width) throw new InvalidOperationException("打印渲染自检：A4 应为纵向");
+            if (Math.Abs(bmp.Height - 2480) > 5) throw new InvalidOperationException($"打印渲染自检：长边像素不符（{bmp.Height}）");
+        }
+        finally { try { File.Delete(smokePdf); } catch { } }
+
         preview.Close(); print.Close(); bonus.Close(); finance.Close(); startup.Close();
-        return "PASS 财务窗口 XAML 实例化、年终奖数值（29080/23870/5210）、盲区与总包拆分、发票明细税率/税额/价税合计取数、登录入口初始态\n";
+        return "PASS 财务窗口 XAML 实例化、年终奖数值（29080/23870/5210）、盲区与总包拆分、发票明细税率/税额/价税合计取数、登录入口初始态、PDFium 打印渲染管线\n";
     }
 
     // 合成一张发票（用于截图展示与取数断言），Recognition.Items 携带税率/税额。

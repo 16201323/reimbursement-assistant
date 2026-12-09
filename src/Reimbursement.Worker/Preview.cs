@@ -15,6 +15,7 @@ internal static class Preview
     [DllImport("pdfium")] static extern IntPtr FPDFBitmap_GetBuffer(IntPtr bitmap);
     [DllImport("pdfium")] static extern int FPDFBitmap_GetStride(IntPtr bitmap);
     [DllImport("pdfium")] static extern void FPDFBitmap_Destroy(IntPtr bitmap);
+    [DllImport("pdfium")] static extern int FPDF_GetPageCount(IntPtr document);
     [DllImport("pdfium")] static extern void FPDF_ClosePage(IntPtr page);
     [DllImport("pdfium")] static extern void FPDF_CloseDocument(IntPtr document);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -91,5 +92,45 @@ internal static class Preview
         {var a=replay.GetPixel(x,y);var b=expected.GetPixel(x,y);error+=Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);}
         error/=Math.Ceiling(replay.Width/2d)*Math.Ceiling(replay.Height/2d)*3;
         if(error>15){replay.Save(emf+".replay.png");expected.Save(emf+".expected.png");throw new InvalidDataException($"EMF 回放失真/裁切，平均像素差={error:F3}");}return error;
+    }
+
+    // 返回 PDF 总页数（供打印遍历）；无法读取时抛 InvalidDataException。
+    public static int GetPageCount(string pdf)
+    {
+        var doc = FPDF_LoadDocument(pdf, IntPtr.Zero);
+        if (doc == IntPtr.Zero) throw new InvalidDataException("PDFium 无法读取 PDF");
+        try { return FPDF_GetPageCount(doc); }
+        finally { FPDF_CloseDocument(doc); }
+    }
+
+    // 将 PDF 某页渲染为内存位图：maxEdge 限制长边像素（打印建议 2480，约 A4 300DPI）。
+    // 返回的位图已拷贝像素、脱离原生缓冲区，调用方负责 Dispose。
+    public static Bitmap RenderToBitmap(string pdf, int pageIndex, int maxEdge = 2480)
+    {
+        var doc = FPDF_LoadDocument(pdf, IntPtr.Zero);
+        if (doc == IntPtr.Zero) throw new InvalidDataException("PDFium 无法读取 PDF");
+        IntPtr page = IntPtr.Zero, bitmap = IntPtr.Zero;
+        try
+        {
+            page = FPDF_LoadPage(doc, pageIndex);
+            if (page == IntPtr.Zero) throw new InvalidDataException("PDF 页面读取失败");
+            var pw = FPDF_GetPageWidthF(page); var ph = FPDF_GetPageHeightF(page);
+            if (pw <= 0 || ph <= 0 || !float.IsFinite(pw) || !float.IsFinite(ph)) throw new InvalidDataException("PDF 页面尺寸无效");
+            var scale = maxEdge / Math.Max(pw, ph);
+            int width = Math.Max(1, (int)(pw * scale)), height = Math.Max(1, (int)(ph * scale));
+            bitmap = FPDFBitmap_Create(width, height, 1);
+            if (bitmap == IntPtr.Zero) throw new OutOfMemoryException("PDF 位图分配失败");
+            FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
+            FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, 1);
+            // 先包装原生缓冲区，再克隆一份托管位图；随后释放原生缓冲区，返回的克隆可安全长期持有。
+            using var wrapped = new Bitmap(width, height, FPDFBitmap_GetStride(bitmap), PixelFormat.Format32bppArgb, FPDFBitmap_GetBuffer(bitmap));
+            return new Bitmap(wrapped);
+        }
+        finally
+        {
+            if (bitmap != IntPtr.Zero) FPDFBitmap_Destroy(bitmap);
+            if (page != IntPtr.Zero) FPDF_ClosePage(page);
+            FPDF_CloseDocument(doc);
+        }
     }
 }
