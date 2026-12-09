@@ -1,13 +1,13 @@
 <ui:FluentWindow x:Class="Reimbursement.Desktop.Views.StartupWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
- Title="报销单批量代填助手" Width="980" Height="620" MinWidth="900" MinHeight="580" WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+ Title="报销单批量代填助手" Width="880" Height="700" MinWidth="820" MinHeight="660" WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
  ExtendsContentIntoTitleBar="True" WindowBackdropType="None" Background="{StaticResource CanvasBrush}" Foreground="{StaticResource InkBrush}" FontFamily="Microsoft YaHei UI" FontSize="14">
  <Grid>
   <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <!-- 顶部标题栏与主界面同款：程序统一名称“报销单批量代填助手”+ 图标，配色沿用主界面深色资源 -->
   <ui:TitleBar Title="报销单批量代填助手" FontSize="13"><ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/App.ico"/></ui:TitleBar.Icon></ui:TitleBar>
   <Grid Grid.Row="1" Margin="36,10,36,24">
-   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <!-- 顶部标题区：左侧标题，右侧放「关于与更新」按钮，与主窗口入口保持一致，启动页即可检查更新 -->
    <Grid Margin="0,4,0,20"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <StackPanel><TextBlock Text="开始整理报销单" FontSize="27" FontWeight="SemiBold"/><TextBlock Text="新建一份报销单，或接着整理已有报销单。" Style="{StaticResource Caption}" Margin="0,6,0,0"/></StackPanel>
@@ -27,7 +27,30 @@
    <ui:Button x:Name="ContinueAction" Grid.Row="2" Content="继续整理" Icon="{ui:SymbolIcon ArrowRight24}" Appearance="Primary" Background="#0F7C80" Foreground="#B1C1CF" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="14,10" Click="Continue_Click" IsEnabled="False"/>
    </Grid></Border>
    </Grid>
-   <DockPanel Grid.Row="2" Margin="0,20,0,0"><TextBlock Text="继续整理时，原报销单保持不变" DockPanel.Dock="Right" Style="{StaticResource Caption}"/><TextBlock Text="文件在本地处理" Style="{StaticResource Caption}"/></DockPanel>
+   <!-- 财务专用区：单行排布（图标+标题 / 登录表单 / 功能入口），窗口收窄后仍一行容纳；未登录时入口置灰 -->
+   <Border Grid.Row="2" Margin="0,16,0,0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+      <Border Width="34" Height="34" CornerRadius="8" Background="#253D58" VerticalAlignment="Center"><ui:SymbolIcon Symbol="Wallet24" FontSize="18" Foreground="#6AD4CE"/></Border>
+      <StackPanel Margin="10,0,0,0" VerticalAlignment="Center"><TextBlock Text="财务专用" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="登录后启用" Style="{StaticResource Caption}" FontSize="12"/></StackPanel>
+     </StackPanel>
+     <StackPanel x:Name="FinanceEntries" DockPanel.Dock="Right" Orientation="Horizontal" IsEnabled="False" Opacity="0.45" VerticalAlignment="Center">
+      <Border Width="134" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" Cursor="Hand" MouseLeftButtonUp="FinanceProcess_Click">
+       <StackPanel Orientation="Horizontal"><Border Width="26" Height="26" CornerRadius="6" Background="#253D58" VerticalAlignment="Center"><ui:SymbolIcon Symbol="Document24" FontSize="15" Foreground="#7FB0F2"/></Border><TextBlock Text="报销单处理" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold"/></StackPanel>
+      </Border>
+      <Border Width="134" Margin="8,0,0,0" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" Cursor="Hand" MouseLeftButtonUp="BonusCalc_Click">
+       <StackPanel Orientation="Horizontal"><Border Width="26" Height="26" CornerRadius="6" Background="#253D58" VerticalAlignment="Center"><ui:SymbolIcon Symbol="Calculator24" FontSize="15" Foreground="#6AD4CE"/></Border><TextBlock Text="年终奖测算" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold"/></StackPanel>
+      </Border>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
+      <StackPanel Margin="0,0,8,0" VerticalAlignment="Center"><TextBlock Text="账号" Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,2"/><TextBox x:Name="FinAccount" Width="92" MinHeight="28" Padding="6,2" Text="yz"/></StackPanel>
+      <StackPanel Margin="0,0,8,0" VerticalAlignment="Center"><TextBlock Text="密码" Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,2"/><PasswordBox x:Name="FinPassword" Width="92" MinHeight="28" Padding="6,2"/></StackPanel>
+      <ui:Button Content="登录" Click="FinanceLogin_Click" Padding="14,6" MinHeight="28" VerticalAlignment="Bottom" Appearance="Primary" Background="#0F7C80" Foreground="White"/>
+      <TextBlock x:Name="FinLoginState" Text="未登录" Style="{StaticResource Caption}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+     </StackPanel>
+    </DockPanel>
+   </Border>
+   <DockPanel Grid.Row="3" Margin="0,14,0,0"><TextBlock Text="继续整理时，原报销单保持不变" DockPanel.Dock="Right" Style="{StaticResource Caption}"/><TextBlock Text="文件在本地处理" Style="{StaticResource Caption}"/></DockPanel>
   </Grid>
  </Grid>
 </ui:FluentWindow>

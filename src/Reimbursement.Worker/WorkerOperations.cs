@@ -6,7 +6,7 @@ using System.Xml.Linq;
 using SharpCompress.Common;
 using SharpCompress.Readers;
 
-internal static class WorkerOperations
+internal static partial class WorkerOperations
 {
     public static WorkerResult Run(WorkerRequest request) => request.Mode switch
     {
@@ -19,6 +19,10 @@ internal static class WorkerOperations
         "export" => Export(request),
         "test" => EngineChecks.Run(request),
         "apply-update" => ApplyUpdate(request),
+        "finance-scan" => FinanceScan(request),
+        "finance-extract" => FinanceExtract(request),
+        "finance-recognize" => FinanceRecognize(request),
+        "finance-export" => FinanceExport(request),
         _ => throw new InvalidDataException("未知处理任务")
     };
     private static WorkerResult ParseFile(WorkerRequest request)

@@ -52,7 +52,11 @@ public sealed partial class UpdateViewModel
     {
         if(_release==null||IsDownloading||IsReady)return;
         _downloadCancellation=new();var token=_downloadCancellation.Token;IsDownloading=true;DownloadProgress=0;Refresh();
-        var root=_downloadDirectory??Path.Combine(SettingsStore.Root,"Updates");Directory.CreateDirectory(root);var temp=Path.Combine(root,Guid.NewGuid()+".part");
+        // 下载目标改为当前执行 exe 所在目录：用户要求新 exe 与当前程序同目录，便于直接看到更新包并完成就地替换。
+        // 经内部构造注入的 _downloadDirectory（检查/测试隔离目录）仍优先，避免测试污染程序目录；
+        // Environment.ProcessPath 为空时回退到 AppContext.BaseDirectory，保证始终有可用目录。
+        var root=_downloadDirectory??Path.GetDirectoryName(Environment.ProcessPath)??AppContext.BaseDirectory;
+        Directory.CreateDirectory(root);var temp=Path.Combine(root,Guid.NewGuid()+".part");
         try
         {
             VerifyRelease(_release,_settings().UpdatePublicKeyPem);
@@ -70,7 +74,12 @@ public sealed partial class UpdateViewModel
                 }
             }
             await using(var file=File.OpenRead(temp))if(!Convert.ToHexString(await SHA256.HashDataAsync(file,token)).Equals(_release.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("更新包完整性校验失败");
-            var target=Path.Combine(root,"update-"+_release.Version+".exe");File.Move(temp,target,true);DownloadedPackage=target;IsReady=true;_status="更新下载并校验完成，等待用户安装";
+            // 保留 release 资产的原始文件名（自带版本号，如 ReimbursementAssistant-1.2.3-win-x64.exe），
+            // 不重命名为 update-{版本}.exe：资产名与当前运行的 exe 名称不同，版本号也已在文件名中，不会冲突。
+            // 仅当清单 URL 异常取不到文件名时，才回退到 update-{版本}.exe，保证总能落盘。
+            var assetName=Path.GetFileName(new Uri(_release.Url).AbsolutePath);
+            if(string.IsNullOrEmpty(assetName))assetName="update-"+_release.Version+".exe";
+            var target=Path.Combine(root,assetName);File.Move(temp,target,true);DownloadedPackage=target;IsReady=true;_status="更新下载并校验完成，等待用户安装";
         }
         catch(OperationCanceledException){_status="已取消下载，当前版本可继续使用";}
         catch(Exception ex){IsReady=false;_status="更新下载失败："+UserMessage.From(ex);Services.LocalFiles.Log("下载更新失败",ex);}

@@ -1,0 +1,153 @@
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Reimbursement.Desktop.ViewModels;
+
+namespace Reimbursement.Desktop.Checks;
+
+// 财务专用自检：验证新窗口 XAML 可正常实例化/布局，并核对年终奖测算数值与盲区判定。
+// 数值样例与 Worker EngineChecks 同源（工资 30 万 / 三险一金 3.6 万 / 专项附加 2.4 万 / 奖金 5 万）。
+// capture=true 时灌入合成数据并截图各窗口，便于人工验收界面。
+internal static class FinanceChecks
+{
+    internal static string Run(bool capture)
+    {
+        // 1) 年终奖两方案数值核对
+        var bvm = new BonusCalculatorViewModel();
+        if (bvm.Plan is not { } p) throw new InvalidOperationException("年终奖测算未生成结果");
+        if (p.TaxMerge != 29080m) throw new InvalidOperationException($"方案A税额不符：{p.TaxMerge}（应为 29080）");
+        if (p.TaxSeparate != 23870m) throw new InvalidOperationException($"方案B税额不符：{p.TaxSeparate}（应为 23870）");
+        if (p.TaxSaving != 5210m) throw new InvalidOperationException($"节税金额不符：{p.TaxSaving}（应为 5210）");
+        if (p.BetterMerge) throw new InvalidOperationException("应为方案 B 更优");
+
+        // 2) 盲区判定：38566.67 落入盲区，建议 36000
+        bvm.Bonus = 38566.67m;
+        if (!bvm.Plan.InBlindZone) throw new InvalidOperationException("38566.67 应落入盲区");
+        if (bvm.Plan.SuggestedBonus != 36000m) throw new InvalidOperationException($"盲区建议值不符：{bvm.Plan.SuggestedBonus}（应为 36000）");
+        bvm.Bonus = 38566.68m;
+        if (bvm.Plan.InBlindZone) throw new InvalidOperationException("38566.68 不应落入盲区");
+
+        // 3) 总包拆分：最优解不劣于任何一档（拆分表已枚举 25 档，最优税额应为表中最小值）
+        bvm.Total = 500000m;
+        if (bvm.Split is not { } s) throw new InvalidOperationException("总包拆分未生成结果");
+        if (bvm.SplitRows.Count != 25) throw new InvalidOperationException($"拆分明细应为 25 档，实际 {bvm.SplitRows.Count}");
+        var minTax = bvm.SplitRows.Min(r => decimal.Parse(r.Tax, CultureInfo.InvariantCulture));
+        if (Math.Abs(s.OptimalTax - minTax) > 0.01m) throw new InvalidOperationException($"最优税额 {s.OptimalTax} 与明细表最小值 {minTax} 不一致");
+        if (Math.Abs(s.OptimalNet - (500000m - 36000m - s.OptimalTax)) > 0.01m) throw new InvalidOperationException("税后到手计算不符");
+
+        // 3.5) 发票明细表取数核对：税率 / 税额 / 价税合计来自识别结果的聚合逻辑（合成发票，不依赖 OCR）
+        InvoiceItem[] Items(params (string name, decimal amt, decimal? tax, string rate)[] xs)
+            => xs.Select(x => new InvoiceItem(x.name, x.amt, x.tax, x.rate, 1, 0, 0, 0, 0)).ToArray();
+        var invSingle = new Invoice("p.pdf", "origin", "hash", "INV-1", "2026-07-01", "2026-07", "识别", "住宿费", 113m, "测试公司", 1, "",
+            Recognition: new InvoiceRecognitionInfo("增值税电子普通发票", "", "v1", "tesseract", Items(("住宿费", 100m, 13m, "13%"))));
+        if (FinanceViewModel.SummarizeTaxRate(invSingle) != "13%") throw new InvalidOperationException("单档税率应显示 13%");
+        if (FinanceViewModel.SummarizeTaxAmount(invSingle) != 13m.ToString("N2")) throw new InvalidOperationException("单档税额合计应为 13.00");
+        var row = FinanceInvoiceRow.Success(1, invSingle);
+        if (row.AmountText != 113m.ToString("N2") || row.TaxRate != "13%" || row.TaxAmountText != 13m.ToString("N2"))
+            throw new InvalidOperationException($"明细行取数错误：价税合计={row.AmountText} 税率={row.TaxRate} 税额={row.TaxAmountText}");
+
+        var invMulti = invSingle with { Recognition = new InvoiceRecognitionInfo("增值税电子普通发票", "", "v1", "tesseract", Items(("a", 100m, 13m, "13%"), ("b", 50m, 4.5m, "9%"))) };
+        if (FinanceViewModel.SummarizeTaxRate(invMulti) != "多档") throw new InvalidOperationException("多档税率应显示「多档」");
+        if (FinanceViewModel.SummarizeTaxAmount(invMulti) != 17.5m.ToString("N2")) throw new InvalidOperationException("多档税额合计应为 17.50");
+
+        var invEmpty = invSingle with { Recognition = new InvoiceRecognitionInfo("增值税电子普通发票", "", "v1", "tesseract", []) };
+        if (FinanceViewModel.SummarizeTaxRate(invEmpty) != "—" || FinanceViewModel.SummarizeTaxAmount(invEmpty) != "—")
+            throw new InvalidOperationException("无明细时税率/税额应为 —");
+
+        // 4) 窗口 XAML 实例化（捕获符号名/资源/绑定加载错误）
+        var size = new Size(1440, 900);
+        var finance = new Views.FinanceWindow();
+        finance.Show(); finance.Measure(size); finance.Arrange(new Rect(0, 0, size.Width, size.Height)); finance.UpdateLayout();
+        var bonus = new Views.BonusCalculatorWindow();
+        bonus.Show(); bonus.Measure(size); bonus.Arrange(new Rect(0, 0, size.Width, size.Height)); bonus.UpdateLayout();
+        var print = new Views.PrintDialogWindow("自检：0 份报销单、0 张发票");
+        print.Show(); print.UpdateLayout();
+        var preview = new Views.PdfPreviewWindow(FinanceInvoiceRow.Unknown(1, "self-check.pdf"));
+        preview.Show(); preview.UpdateLayout();
+
+        // 4.5) 截图（仅 --capture）：往财务窗口灌合成数据，走真实 LoadDetail 填充明细表后截图
+        if (capture)
+        {
+            var fvm = (FinanceViewModel)finance.DataContext;
+            // 三张发票：单档 13% / 多档 13%+9% / 铁路客票无税率税额（应显示 —）
+            var inv1 = DemoInvoice("demo://1.pdf", "26369134056000279765", 113m, "增值税电子普通发票",
+                [DemoItem("*住宿服务*住宿费", 100m, 13m, "13%")]);
+            var inv2 = DemoInvoice("demo://2.pdf", "25329116804002796156", 226m, "增值税专用发票",
+                [DemoItem("*办公用品*打印纸", 100m, 13m, "13%"), DemoItem("*信息技术服务*运维费", 100m, 9m, "9%")]);
+            var inv3 = DemoInvoice("demo://3.pdf", "E1234567890", 220m, "铁路电子客票",
+                [DemoItem("车票", 220m, null, "")]);
+            var pdfs = new List<DiscoveredFile>
+            {
+                new("demo://1.pdf", "发票1.pdf", [], ""),
+                new("demo://2.pdf", "发票2.pdf", [], ""),
+                new("demo://3.pdf", "发票3.pdf", [], ""),
+            };
+            var row1 = new FinanceReimbursementRow
+            {
+                FileName = "差旅费报销单_2026-07.xlsx",
+                PdfCount = 3, IsRecognized = true, CanOperate = true,
+                Status = "已识别 3 张", StatusColor = "#6AD4CE",
+                ExtractedPdfs = pdfs,
+                RecognizedInvoices = [inv1, inv2, inv3],
+                RecognizeErrors = [],
+            };
+            var row2 = new FinanceReimbursementRow
+            {
+                FileName = "业务招待费报销单_2026-07.xlsx",
+                PdfCount = 0, CanOperate = true, Status = "合法", StatusColor = "#6AD4CE",
+                ExtractedPdfs = [],
+            };
+            fvm.Reimbursements.Add(row1);
+            fvm.Reimbursements.Add(row2);
+            fvm.SelectedReimbursement = row1; // 触发 LoadDetail 填充右侧明细表
+            finance.Width = 1600; // 截图加宽，让「价税合计」列完整显示
+            finance.UpdateLayout();
+            CaptureWindow(finance, "财务窗口-发票明细.png");
+
+            CaptureWindow(bonus, "年终奖测算-两方案.png");
+            bonus.Tabs.SelectedIndex = 1; // 切到「总包拆分」Tab
+            bonus.UpdateLayout();
+            CaptureWindow(bonus, "年终奖测算-总包拆分.png");
+
+            CaptureWindow(print, "打印对话框.png");
+        }
+
+        // 5) 启动页财务登录区：未登录时入口应禁用
+        var model = new MainViewModel(true); model.LoadScenario("空列表");
+        var startup = new Views.StartupWindow(model);
+        startup.Show(); startup.UpdateLayout();
+        var entries = (System.Windows.FrameworkElement)startup.FindName("FinanceEntries");
+        if (entries.IsEnabled) throw new InvalidOperationException("未登录时财务入口应禁用");
+
+        preview.Close(); print.Close(); bonus.Close(); finance.Close(); startup.Close();
+        return "PASS 财务窗口 XAML 实例化、年终奖数值（29080/23870/5210）、盲区与总包拆分、发票明细税率/税额/价税合计取数、登录入口初始态\n";
+    }
+
+    // 合成一张发票（用于截图展示与取数断言），Recognition.Items 携带税率/税额。
+    private static Invoice DemoInvoice(string path, string number, decimal amount, string kind, InvoiceItem[] items)
+        => new(path, "demo", "hash", number, "2026-07-15", "2026-07", "识别", "差旅费", amount,
+            "合肥诚纬科技有限公司", 1, "",
+            Recognition: new InvoiceRecognitionInfo(kind, "", "v1", "tesseract", items));
+
+    private static InvoiceItem DemoItem(string name, decimal amt, decimal? tax, string rate)
+        => new(name, amt, tax, rate, 1, 0, 0, 0, 0);
+
+    // 截图窗口到 exe 同目录「界面截图」文件夹（与 StartupChecks 一致）。
+    private static void CaptureWindow(Window w, string fileName)
+    {
+        w.UpdateLayout();
+        var width = Math.Max(1, (int)w.ActualWidth);
+        var height = Math.Max(1, (int)w.ActualHeight);
+        var image = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        image.Render(w);
+        var folder = Path.Combine(AppContext.BaseDirectory, "界面截图");
+        Directory.CreateDirectory(folder);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var file = File.Create(Path.Combine(folder, fileName));
+        encoder.Save(file);
+    }
+}

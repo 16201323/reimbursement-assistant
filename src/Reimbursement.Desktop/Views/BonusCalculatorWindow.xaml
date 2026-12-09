@@ -1,0 +1,148 @@
+<ui:FluentWindow x:Class="Reimbursement.Desktop.Views.BonusCalculatorWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+ Title="年终奖测算" Width="1000" Height="760" MinWidth="880" MinHeight="640"
+ WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True" WindowBackdropType="None"
+ FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="14" Foreground="{StaticResource InkBrush}" Background="{StaticResource CanvasBrush}">
+ <Window.Resources>
+  <!-- 复用主窗口的 Tab 样式：未选深灰 / 选中青绿，保持视觉一致 -->
+  <Style x:Key="PurposeTabItemStyle" TargetType="TabItem">
+   <Setter Property="Foreground" Value="{StaticResource SecondaryBrush}"/>
+   <Setter Property="Background" Value="#253542"/>
+   <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+   <Setter Property="FontSize" Value="16"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Margin" Value="0,0,10,0"/>
+   <Setter Property="Padding" Value="20,12"/>
+   <Setter Property="MinHeight" Value="50"/>
+   <Setter Property="MinWidth" Value="156"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+    <Border x:Name="TabSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+     <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#304958"/><Setter Property="Foreground" Value="{StaticResource InkBrush}"/></Trigger>
+     <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#0F7C80"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#3EB4B3"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabSurface" Property="BorderBrush" Value="#86BAFF"/><Setter TargetName="TabSurface" Property="BorderThickness" Value="2"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="TabSurface" Property="Opacity" Value="0.5"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <!-- 拆分明细 DataGrid：最优档高亮 -->
+  <Style x:Key="SplitRowStyle" TargetType="DataGridRow">
+   <Setter Property="Background" Value="#202E3B"/><Setter Property="BorderThickness" Value="3,0,0,0"/><Setter Property="BorderBrush" Value="Transparent"/>
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding IsOptimal}" Value="True"><Setter Property="Background" Value="#253D58"/><Setter Property="BorderBrush" Value="#0F7C80"/></DataTrigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#293F52"/></Trigger>
+   </Style.Triggers>
+  </Style>
+  <Style x:Key="SplitCellStyle" TargetType="DataGridCell"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource InkBrush}"/></Style>
+  <!-- 输入卡片内标签 -->
+  <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="FontSize" Value="12"/><Setter Property="Margin" Value="0,0,0,4"/></Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <ui:TitleBar Title="年终奖测算" FontSize="13"><ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/App.ico"/></ui:TitleBar.Icon></ui:TitleBar>
+  <Grid Grid.Row="1" Margin="24,12,24,8">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <StackPanel><TextBlock Text="年终奖个税测算" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="依据全年一次性奖金单独计税政策（执行至 2027-12-31）；输入即算，结果与导出逻辑同源。" Style="{StaticResource Caption}" Margin="0,6,0,0"/></StackPanel>
+   <ui:Button Grid.Column="1" Content="返回启动页" Icon="{ui:SymbolIcon ArrowLeft24}" Click="Back_Click" VerticalAlignment="Center"/>
+  </Grid>
+  <Border Grid.Row="2" Margin="24,8,24,8" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+   <TabControl x:Name="Tabs" ItemContainerStyle="{StaticResource PurposeTabItemStyle}">
+    <TabControl.Template><ControlTemplate TargetType="TabControl"><StackPanel><TabPanel IsItemsHost="True" Margin="0,0,0,12"/><ContentPresenter ContentSource="SelectedContent"/></StackPanel></ControlTemplate></TabControl.Template>
+    <!-- ============ Tab A：年终奖两方案 ============ -->
+    <TabItem Header="年终奖两方案">
+     <Grid Margin="4,4,4,0"><Grid.ColumnDefinitions><ColumnDefinition Width="320"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <!-- 左侧输入 -->
+      <StackPanel>
+       <TextBlock Text="输入参数" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+       <StackPanel Margin="0,0,0,12"><TextBlock Text="全年税前工资（元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Salary, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+       <StackPanel Margin="0,0,0,12"><TextBlock Text="三险一金（个人承担，元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Insurance, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+       <StackPanel Margin="0,0,0,12"><TextBlock Text="专项附加扣除（元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding SpecialDeduction, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+       <StackPanel Margin="0,0,0,12"><TextBlock Text="其他扣除（元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding OtherDeduction, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+       <StackPanel Margin="0,0,0,4"><TextBlock Text="拟发放年终奖（元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Bonus, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+       <TextBlock Text="工资应纳税所得额：" Style="{StaticResource Caption}" Margin="0,14,0,4"/><TextBlock Text="{Binding TaxableIncomeText}" FontSize="15" FontWeight="SemiBold"/>
+      </StackPanel>
+      <!-- 右侧结果：两方案卡片 -->
+      <Grid Grid.Column="1" Margin="18,0,0,0">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <Grid Grid.Row="0" Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <!-- 方案 A -->
+        <Border Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="16"><Border.Style><Style TargetType="Border"><Style.Triggers><DataTrigger Binding="{Binding MergeIsBetter}" Value="True"><Setter Property="BorderBrush" Value="#0F7C80"/><Setter Property="BorderThickness" Value="2"/></DataTrigger></Style.Triggers></Style></Border.Style>
+         <DockPanel>
+          <Border DockPanel.Dock="Right" Background="#0F7C80" CornerRadius="4" Padding="8,3" Visibility="{Binding MergeIsBetter, Converter={StaticResource BoolVisibility}}"><TextBlock Text="推荐" FontSize="12" FontWeight="SemiBold" Foreground="White"/></Border>
+          <StackPanel><TextBlock Text="方案 A：并入综合所得" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="年终奖与工资合并按年度税率计税" Style="{StaticResource Caption}" Margin="0,4,0,12"/></StackPanel>
+          <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+           <StackPanel><TextBlock Text="应纳税额" Style="{StaticResource Caption}"/><TextBlock Text="{Binding TaxMergeText}" Foreground="#E0A83C" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/></StackPanel>
+           <StackPanel Grid.Column="1"><TextBlock Text="税后到手" Style="{StaticResource Caption}"/><TextBlock Text="{Binding NetMergeText}" Foreground="#6AD4CE" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/></StackPanel>
+          </Grid>
+         </DockPanel>
+        </Border>
+        <!-- 方案 B -->
+        <Border Grid.Column="2" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="16"><Border.Style><Style TargetType="Border"><Style.Triggers><DataTrigger Binding="{Binding SeparateIsBetter}" Value="True"><Setter Property="BorderBrush" Value="#0F7C80"/><Setter Property="BorderThickness" Value="2"/></DataTrigger></Style.Triggers></Style></Border.Style>
+         <DockPanel>
+          <Border DockPanel.Dock="Right" Background="#0F7C80" CornerRadius="4" Padding="8,3" Visibility="{Binding SeparateIsBetter, Converter={StaticResource BoolVisibility}}"><TextBlock Text="推荐" FontSize="12" FontWeight="SemiBold" Foreground="White"/></Border>
+          <StackPanel><TextBlock Text="方案 B：年终奖单独计税" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="奖金 ÷12 找月度档，速算扣除数只减一次" Style="{StaticResource Caption}" Margin="0,4,0,12"/></StackPanel>
+          <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+           <StackPanel><TextBlock Text="应纳税额" Style="{StaticResource Caption}"/><TextBlock Text="{Binding TaxSeparateText}" Foreground="#E0A83C" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/></StackPanel>
+           <StackPanel Grid.Column="1"><TextBlock Text="税后到手" Style="{StaticResource Caption}"/><TextBlock Text="{Binding NetSeparateText}" Foreground="#6AD4CE" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0"/></StackPanel>
+          </Grid>
+         </DockPanel>
+        </Border>
+       </Grid>
+       <Border Grid.Row="1" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="16" VerticalAlignment="Top">
+        <StackPanel>
+         <TextBlock Text="两方案对比" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
+         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Text="较优方案可节税" VerticalAlignment="Center"/><TextBlock Grid.Column="2" Text="{Binding SavingText}" Foreground="#6AD4CE" FontSize="20" FontWeight="SemiBold" Margin="8,0,0,0"/>
+         </Grid>
+         <TextBlock Text="{Binding BlindWarning}" Foreground="#E0A83C" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding BlindWarning, Converter={StaticResource BoolVisibility}}"/>
+        </StackPanel>
+       </Border>
+      </Grid>
+     </Grid>
+    </TabItem>
+    <!-- ============ Tab B：总包拆分 ============ -->
+    <TabItem Header="总包拆分">
+     <Grid Margin="4,4,4,0"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="320"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+       <StackPanel>
+        <TextBlock Text="输入参数" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+        <StackPanel Margin="0,0,0,12"><TextBlock Text="全年总预算（工资 + 年终奖，元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding Total, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+        <StackPanel Margin="0,0,0,12"><TextBlock Text="三险一金（个人承担，元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding BInsurance, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+        <StackPanel Margin="0,0,0,12"><TextBlock Text="专项附加扣除（元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding BSpecial, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+        <StackPanel Margin="0,0,0,4"><TextBlock Text="其他扣除（元）" Style="{StaticResource FieldLabel}"/><TextBox Text="{Binding BOther, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+       </StackPanel>
+       <!-- 最优结果卡片 -->
+       <WrapPanel Grid.Column="1" Margin="18,0,0,0">
+        <Border Width="160" Background="#1B2A37" BorderBrush="#0F7C80" BorderThickness="2" CornerRadius="8" Padding="14" Margin="0,0,10,10"><StackPanel><TextBlock Text="最优年终奖" Style="{StaticResource Caption}"/><TextBlock Text="{Binding OptimalBonusText}" Foreground="#6AD4CE" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,0"/></StackPanel></Border>
+        <Border Width="160" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,10,10"><StackPanel><TextBlock Text="对应全年工资" Style="{StaticResource Caption}"/><TextBlock Text="{Binding OptimalSalaryText}" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,0"/></StackPanel></Border>
+        <Border Width="160" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,10,10"><StackPanel><TextBlock Text="全年应纳税额" Style="{StaticResource Caption}"/><TextBlock Text="{Binding OptimalTaxText}" Foreground="#E0A83C" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,0"/></StackPanel></Border>
+        <Border Width="160" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,10,10"><StackPanel><TextBlock Text="税后到手" Style="{StaticResource Caption}"/><TextBlock Text="{Binding OptimalNetText}" Foreground="#6AD4CE" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,0"/></StackPanel></Border>
+        <Border Width="160" Background="#253D58" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,10"><StackPanel><TextBlock Text="较全额工资节税" Style="{StaticResource Caption}"/><TextBlock Text="{Binding SavingVsAllSalaryText}" Foreground="#6AD4CE" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,0"/></StackPanel></Border>
+       </WrapPanel>
+      </Grid>
+      <!-- 25 档拆分明细 -->
+      <Border Grid.Row="1" Background="#1B2A37" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8">
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="25 档拆分明细（高亮为最优）" Style="{StaticResource Caption}" Margin="14,10"/>
+        <DataGrid ItemsSource="{Binding SplitRows}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#405365" BorderThickness="0" Background="#202E3B" RowHeaderWidth="0" MinRowHeight="36" RowStyle="{StaticResource SplitRowStyle}" CellStyle="{StaticResource SplitCellStyle}">
+         <DataGrid.Columns>
+          <DataGridTextColumn Header="奖金占比" Binding="{Binding Ratio}" Width="90"/>
+          <DataGridTextColumn Header="年终奖" Binding="{Binding Bonus}" Width="*"/>
+          <DataGridTextColumn Header="全年工资" Binding="{Binding Salary}" Width="*"/>
+          <DataGridTextColumn Header="计税方式" Binding="{Binding Method}" Width="90"/>
+          <DataGridTextColumn Header="全年税额" Binding="{Binding Tax}" Width="*"/>
+          <DataGridTextColumn Header="税后到手" Binding="{Binding Net}" Width="*"/>
+         </DataGrid.Columns>
+        </DataGrid>
+       </DockPanel>
+      </Border>
+     </Grid>
+    </TabItem>
+   </TabControl>
+  </Border>
+  <TextBlock Grid.Row="3" Text="测算依据：个人所得税综合所得年度税率表、年终奖单独计税月度税率表；金额四舍五入到分。仅供参考，以税务机关口径为准。" Style="{StaticResource Caption}" Margin="24,0,24,14" TextWrapping="Wrap"/>
+ </Grid>
+</ui:FluentWindow>

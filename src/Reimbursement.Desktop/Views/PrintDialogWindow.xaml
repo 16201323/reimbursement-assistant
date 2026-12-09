@@ -1,0 +1,25 @@
+<ui:FluentWindow x:Class="Reimbursement.Desktop.Views.PrintDialogWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+ Title="打印发票" Width="460" Height="360" MinWidth="420" MinHeight="320" ResizeMode="NoResize"
+ WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True" WindowBackdropType="None"
+ FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="14" Foreground="{StaticResource InkBrush}" Background="{StaticResource CanvasBrush}">
+ <Grid Margin="20,14">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel><TextBlock Text="打印发票" FontSize="20" FontWeight="SemiBold"/><TextBlock x:Name="SummaryText" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"/></StackPanel>
+  <StackPanel Grid.Row="1" Margin="0,16,0,0">
+   <TextBlock Text="打印机" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+   <ComboBox x:Name="PrinterBox" MinHeight="32"/>
+  </StackPanel>
+  <StackPanel Grid.Row="2" Margin="0,14,0,0">
+   <TextBlock Text="份数" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+   <TextBox x:Name="CopiesBox" Text="1" MinWidth="120" MaxLength="2" HorizontalAlignment="Left" PreviewTextInput="CopiesBox_PreviewTextInput"/>
+   <TextBlock x:Name="HintText" Style="{StaticResource Caption}" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"/>
+  </StackPanel>
+  <Grid Grid.Row="3" Margin="0,16,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <TextBlock x:Name="WaitText" Style="{StaticResource Caption}" VerticalAlignment="Center" Visibility="Collapsed"/>
+   <ui:Button Grid.Column="1" Content="取消" Click="Cancel_Click" Margin="0,0,8,0" Padding="16,8"/>
+   <ui:Button Grid.Column="2" Content="打印" Icon="{ui:SymbolIcon Print24}" Click="Print_Click" Appearance="Primary" Background="#2365CD" Foreground="White" Padding="18,8" x:Name="PrintButton"/>
+  </Grid>
+ </Grid>
+</ui:FluentWindow>

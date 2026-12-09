@@ -19,6 +19,8 @@ public record InvoiceCorrectionRevision(InvoiceManualEdit Edit, string AppliedUt
 public record InvoiceCorrectionAudit(int Version, string PdfSha256, InvoiceValues? AutomaticValues, string? AutomaticError, InvoiceManualEdit Edit, string AppliedUtc, InvoiceCorrectionRevision[]? Revisions = null);
 public record InvoiceDraft(InvoiceValues Values, string Explanation, string PdfSha256);
 public record CompanyProfile(string Name, string TaxNumber, string Address = "", string Account = "", string Bank = "");
+// 财务专用登录凭据：存于默认配置 settings.default.json，仅本机内部财务人员使用；登录状态本次运行有效，不跨启动持久化
+public record FinanceAuth(string Account, string Password);
 public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs = null, string? File = null,
     int Page = 1, string? Source = null, string? Target = null, string? Month = null,
     string Office = "auto", List<Invoice>? Invoices = null, bool NewWorkbook = true,
@@ -65,6 +67,8 @@ public sealed class AppSettings
     public string UpdateManifestUrl { get; set; } = "";
     public string UpdateRepository { get; set; } = "16201323/reimbursement-assistant";
     public string UpdatePublicKeyPem { get; set; } = "";
+    // 财务专用登录凭据：始终取自默认配置，不允许用户配置文件覆盖（避免凭据被本地 settings.json 篡改）
+    public FinanceAuth Finance { get; set; } = new("yz", "16204");
 }
 public static class SettingsStore
 {
@@ -77,6 +81,8 @@ public static class SettingsStore
         var settings=JsonSerializer.Deserialize<AppSettings>(System.IO.File.ReadAllText(path)) ?? throw new InvalidDataException("公司配置无法读取");
         settings.Companies=defaults.Companies;
         settings.UpdateRepository=defaults.UpdateRepository;settings.UpdatePublicKeyPem=defaults.UpdatePublicKeyPem;
+        // 财务登录凭据以默认配置为准，用户侧 settings.json 不覆盖
+        settings.Finance=defaults.Finance;
         return settings;
     }
     public static void Save(AppSettings settings, string? path = null)

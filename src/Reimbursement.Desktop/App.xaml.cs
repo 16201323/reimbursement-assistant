@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using Reimbursement.Desktop.ViewModels;
 
 namespace Reimbursement.Desktop;
 
@@ -93,6 +94,7 @@ public partial class App : Application
                 if(e.Args.Contains("--capture"))await Checks.LayoutChecks.Capture(main);
                 update.Close(); main.Close();
                 text += "PASS 主窗口、预览和更新窗口 XAML 实例化与布局\n";
+                text += Checks.FinanceChecks.Run(e.Args.Contains("--capture"));
             }
             catch (Exception ex) { failures++; text += "FAIL XAML: " + ex + "\n"; }
             File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "state-checks.txt"), text);
@@ -109,7 +111,11 @@ public partial class App : Application
         // 启动时仅显示启动页，选择后关闭启动页再进入主界面；两个窗口互斥，不同时出现。
         // 演示模式保持旧行为直接进主界面；启动页被直接关闭视为放弃，结束程序。
         if(e.Args.Contains("--demo"))window.Show();
-        else if(new Views.StartupWindow(window.Model).ShowDialog()!=true)Shutdown();
+        else if(new Views.StartupWindow(window.Model).ShowDialog()!=true)
+        {
+            // 财务专用窗口（报销单处理 / 年终奖测算）从启动页打开后可独立使用；若仍有财务窗口开着则保持程序运行，不退出。
+            if (!FinanceSession.HasOpenWindows) Shutdown();
+        }
         else window.Show();
         var failedUpdate=Path.Combine(SettingsStore.Root,"Updates","last-install-failure.json");
         if(File.Exists(failedUpdate))try

@@ -101,10 +101,12 @@ Check("异常税号长度拒绝", () => Reject(Make("short-tax", tax: "123456"),
 Check("未知模板不能默认通用", () => Reject(Make("unknown", title: "普通业务凭证"), "票面"));
 Check("标题铁路但结构不符拒绝", () => Reject(Make("false-rail", title: "电子发票（铁路电子客票）"), "铁路"));
 Check("缺少项目结构拒绝", () => Reject(Make("no-items", header: false), "项目"));
-Check("未知项目不能默认其他", () => Reject(Make("unknown-item", ["*未定义类别*不明确费用"]), "分类"));
+// 通用兜底后，合法“*大类*明细”但大类未覆盖的项目不再失败，归其他商品或服务
+Check("未知大类项目兜底归其他商品或服务", () => { var i = Parse(Make("unknown-item", ["*未定义类别*不明确费用"])); Expect(i.Category == "其他费用" && i.Recognition?.Subtype == "其他商品或服务", "未知大类未兜底归其他商品或服务"); });
 Check("单条项目冲突拒绝", () => Reject(Make("conflicting-item", ["*生产生活服务*住宿费餐饮费"]), "冲突"));
 Check("独立多条混合费用整体归其他", () => Expect(Parse(Make("mixed", ["*生产生活服务*住宿费", "*生产生活服务*餐饮费"])).Category == "其他费用", "未执行混合整票规则"));
-Check("交通泛称缺少业务依据拒绝", () => Reject(Make("generic-transport", ["*交通运输服务*客运服务费"]), "分类"));
+// 无业务依据的客运费不能认定为交通票据，按通用兜底归其他费用（不再直接拒绝）
+Check("交通泛称无业务依据兜底归其他费用", () => { var i = Parse(Make("generic-transport", ["*交通运输服务*客运服务费"])); Expect(i.Category == "其他费用" && i.Recognition?.Subtype == "其他商品或服务", "无依据客运费被误认交通票据或未兜底"); });
 Check("备注伪铁路不能改票种", () => Expect(Parse(Make("rail-in-note", ["*生产生活服务*餐饮费"], note: "电子客票号：12345，铁路电子客票")).Category == "其他费用", "备注触发铁路分支"));
 Check("后页独立发票拒绝", () => Reject(Make("two-invoices", secondNumber: "26300000000000000002"), "含多张发票"));
 Check("同号完整票重复页面拒绝避免重复项目", () => Reject(Make("repeat-page", secondNumber: "26300000000000000001"), "重复"));
@@ -115,7 +117,14 @@ Check("明确入住日期优先", () => Expect(Parse(Make("stay-date", note: "�
 Check("明确消费日期优先", () => Expect(Parse(Make("food-date", ["*生产生活服务*餐饮费"], note: "消费日期：2026-12-02")).Date == "2026-12-02", "没有采用消费日期"));
 Check("无效行程日期不能静默回退", () => Reject(Make("bad-date", ["*交通运输服务*客运服务费"], passenger: true, date: "2026-13-03"), "日期"));
 Check("项目换行完整重建", () => Expect(Parse(Make("wrapped-item", ["*生产生活服务*住宿费"], wrap: true)).Category == "住宿费", "项目换行丢失"));
-Check("未知商品类别不能只凭住宿字样认定", () => Reject(Make("unknown-service-group", ["*不明确类别*住宿费"]), "分类"));
+// 未知大类不能只凭明细里的“住宿费”字样认定住宿，按通用兜底归其他费用
+Check("未知类别不能凭住宿字样认定住宿", () => { var i = Parse(Make("unknown-service-group", ["*不明确类别*住宿费"])); Expect(i.Category == "其他费用" && i.Recognition?.Subtype == "其他商品或服务", "明细含住宿费字样被误认住宿"); });
+// 印刷品是税收分类商品大类，未命中子类白名单时按通用兜底归“其他商品或服务”，不再识别失败
+Check("未覆盖大类印刷品兜底归其他商品或服务", () =>
+{
+    var cat = RecognitionClassification.Classify([new InvoiceItem("*印刷品*得力22011KPJ101凭证装订盒(混)(10个/袋)", 45.73m, 5.95m, "13%", 1, 0, 0, 0, 0)], new(false, false, []));
+    Expect(cat.Category == "其他费用" && cat.Subtype == "其他商品或服务", "印刷品未兜底归其他商品或服务：" + cat.Category + "/" + cat.Subtype);
+});
 Check("工具其他不能擅自认定打车子类", () =>
 {
     var item = new InvoiceItem("*交通运输服务*客运服务费", 100m, 0m, "0%", 1, 0, 0, 100, 10);
@@ -134,7 +143,8 @@ Check("餐饮设备租赁不能识别为餐饮", () => Reject(Make("food-equipme
 Check("出租车维修不能识别为打车", () => Reject(Make("taxi-maintenance", ["*交通运输服务*出租车维修"]), "分类"));
 Check("机票代理服务不能识别为实际乘机", () => Reject(Make("flight-agency", ["*交通运输服务*机票代理服务"]), "分类"));
 Check("会议设备租赁不能识别为会议服务", () => Reject(Make("meeting-equipment", ["*现代服务*会议服务设备租赁"]), "分类"));
-Check("汽油商品类别必须完整符合", () => Reject(Make("fuel-group", ["*汽油添加剂*95号汽油"]), "分类"));
+// “汽油添加剂”大类与“汽油”不符，不能认定加油；按通用兜底归其他费用（不再直接拒绝）
+Check("汽油添加剂大类不能误判加油且兜底归其他", () => { var i = Parse(Make("fuel-group", ["*汽油添加剂*95号汽油"])); Expect(i.Category == "其他费用" && i.Recognition?.Subtype != "加油", "汽油添加剂被误判加油"); });
 Check("单票关联原票号不能误报多张", () => Expect(Parse(Make("reference-number", reference: "26300000000000000002")).Number == "26300000000000000001", "关联原票号被认成本票"));
 Check("无独立票面证据的双号码只报身份冲突", () => Reject(Make("identity-conflict", reference: "26300000000000000002", conflictingNumber: true), "身份冲突"));
 Check("住宿缺天数默认减一天", () => { var i = Parse(Make("stay-default")); Expect(i.Date == "2026-12-06" && i.DateSource.Contains("推算"), "未按默认1天推算"); });
@@ -143,7 +153,8 @@ Check("住宿笼统消费日期不能代替入住日", () => Expect(Parse(Make("
 Check("多个入住日期冲突需人工确认", () => Reject(Make("stay-conflict", note: "入住日期：2026-12-01；入住日期：2026-12-03"), "入住日期"));
 Check("未知项目可人工纠正并重放保留审计", () =>
 {
-    var path = Make("manual-unknown", ["*未定义类别*不明确费用"], buyer: "合肥诚纬科技有限公司");
+    // 通用兜底后，有“*大类*”前缀但未覆盖的大类不再分类失败；改用在分类阶段因明细不符子类标准而拒绝的项目，以覆盖人工纠正流程
+    var path = Make("manual-unknown", ["*汽油*汽油添加剂"], buyer: "合肥诚纬科技有限公司");
     var input = new InputPdf(path, "test", Invoices.Hash(File.ReadAllBytes(path)));
     var draft = RecognitionCorrections.Inspect(input);
     var edit = new InvoiceManualEdit(draft.Values with { Category = "其他费用", Subtype = "其他商品或服务", Date = "2026-12-06" }, "人工核对原票项目");

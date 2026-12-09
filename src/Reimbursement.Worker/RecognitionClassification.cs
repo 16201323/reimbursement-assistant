@@ -48,7 +48,13 @@ internal static class RecognitionClassification
         // Explicitly understood goods/services outside the three template-specific categories.
         Add(Regex.IsMatch(group, "^(研发和技术服务|信息技术服务|电子计算机|其他电子设备|计算机配套产品|计算机网络设备|水果|焙烤食品|其他食品)$"), "其他费用", "其他商品或服务");
         if (hits.Count > 1) throw new InvalidDataException("分类冲突：同一项目同时满足多个消费子类标准");
-        if (hits.Count == 0) throw new InvalidDataException("分类无法确定：项目未满足已支持消费子类的认定标准");
+        // 结构一致性校验先于兜底：成品油/旅客运输的票面结构特征必须与项目内容一致，不能因兜底而放行异常票。
+        if (features.Fuel && !fuel) throw new InvalidDataException("分类冲突：成品油标识与项目内容不一致");
+        if (features.Passenger && (hits.Count == 0 || hits[0].Category != "交通票据")) throw new InvalidDataException("分类冲突：旅客运输结构与项目内容不一致");
+        // 通用兜底：项目名已是合法的“*大类*明细”格式（上方 match.Success 已校验），但大类未命中任何已支持子类规则时，
+        // 归到“其他费用/其他商品或服务”，避免正常发票因税收分类编码大类不在白名单而识别失败。
+        // 连“*大类*明细”格式都不具备的项目（无税收分类前缀）仍在上方拒绝，不会进入此处兜底。
+        if (hits.Count == 0) return new("其他费用", "其他商品或服务");
         string? supportedDescription = hits[0].Subtype switch
         {
             "住宿" => @"(?:住宿费|住宿服务|客房费|酒店房费|房费)",
@@ -69,8 +75,6 @@ internal static class RecognitionClassification
         };
         if (supportedDescription != null && !Regex.IsMatch(detail, "^(?:" + supportedDescription + @")(?:\([^)]*\))?$"))
             throw new InvalidDataException("分类无法确定：项目完整名称未满足子类标准，不能只凭局部词语认定");
-        if (features.Fuel && !fuel) throw new InvalidDataException("分类冲突：成品油标识与项目内容不一致");
-        if (features.Passenger && hits[0].Category != "交通票据") throw new InvalidDataException("分类冲突：旅客运输结构与项目内容不一致");
         return hits[0];
     }
 }

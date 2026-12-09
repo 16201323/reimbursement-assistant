@@ -1,0 +1,107 @@
+<ui:FluentWindow x:Class="Reimbursement.Desktop.Views.FinanceWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+ Title="财务专用 · 报销单处理" Width="1400" Height="880" MinWidth="1080" MinHeight="640"
+ WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True" WindowBackdropType="None"
+ FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="14" Foreground="{StaticResource InkBrush}" Background="{StaticResource CanvasBrush}">
+ <Window.Resources>
+  <!-- 与主窗口一致的 DataGrid 行/单元格样式：深色底、hover 变亮、选中深蓝+左侧蓝边 -->
+  <Style x:Key="FinanceRowStyle" TargetType="DataGridRow">
+   <Setter Property="Background" Value="#202E3B"/><Setter Property="BorderThickness" Value="3,0,0,0"/><Setter Property="BorderBrush" Value="Transparent"/>
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#293F52"/></Trigger>
+    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#253D58"/><Setter Property="BorderBrush" Value="#2365CD"/></Trigger>
+   </Style.Triggers>
+  </Style>
+  <Style x:Key="FinanceCellStyle" TargetType="DataGridCell">
+   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+   <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource InkBrush}"/></Trigger></Style.Triggers>
+  </Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <ui:TitleBar Title="财务专用 · 报销单处理" FontSize="13"><ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/App.ico"/></ui:TitleBar.Icon></ui:TitleBar>
+  <Grid Grid.Row="1" Margin="24,10,24,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <StackPanel><TextBlock Text="报销单处理" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="扫描报销单 → 提取内嵌发票 → 识别明细 → 导出 / 打印。文件全程在本地处理。" Style="{StaticResource Caption}" Margin="0,6,0,0"/></StackPanel>
+   <ui:Button Grid.Column="1" Content="返回启动页" Icon="{ui:SymbolIcon ArrowLeft24}" Click="Back_Click" VerticalAlignment="Center"/>
+  </Grid>
+  <Grid Grid.Row="2" Margin="24,0,24,0">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="1.7*" MinWidth="420"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*" MinWidth="420"/></Grid.ColumnDefinitions>
+   <!-- 左：报销单列表 -->
+   <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <DockPanel Margin="14,12" LastChildFill="False">
+      <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Orientation="Horizontal">
+       <Border Width="32" Height="32" CornerRadius="8" Background="#253D58" VerticalAlignment="Center"><ui:SymbolIcon Symbol="Document24" FontSize="17" Foreground="#7FB0F2"/></Border>
+       <TextBlock Text="报销单" FontSize="16" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center"/>
+       <TextBlock Text="{Binding ReimbursementCount}" Style="{StaticResource Caption}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+      </StackPanel>
+      <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
+       <ui:Button Content="导入文件" Icon="{ui:SymbolIcon FolderOpen24}" Command="{Binding ImportFilesCommand}" Padding="10,6" Margin="0,0,6,6"/>
+       <ui:Button Content="导入文件夹" Icon="{ui:SymbolIcon Folder24}" Command="{Binding ImportFolderCommand}" Padding="10,6" Margin="0,0,6,6"/>
+       <ui:Button Content="全选" Command="{Binding SelectAllCommand}" Appearance="Transparent" Padding="8,6" Margin="0,0,4,6"/>
+       <ui:Button Content="取消" Command="{Binding ClearSelectionCommand}" Appearance="Transparent" Padding="8,6" Margin="0,0,4,6"/>
+       <ui:Button Content="导出选中" Icon="{ui:SymbolIcon ArrowDownload24}" Command="{Binding ExportSelectedCommand}" Appearance="Primary" Background="#2365CD" Foreground="White" Padding="10,6" Margin="0,0,4,6"/>
+       <ui:Button Content="打印选中" Icon="{ui:SymbolIcon Print24}" Command="{Binding PrintSelectedCommand}" Padding="10,6" Margin="0,0,0,6"/>
+      </WrapPanel>
+     </DockPanel>
+     <ui:DataGrid Grid.Row="1" ItemsSource="{Binding Reimbursements}" SelectedItem="{Binding SelectedReimbursement}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" CanUserResizeRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#405365" BorderThickness="0" Background="#202E3B" RowHeaderWidth="0" MinRowHeight="56" EnableRowVirtualization="True" RowStyle="{StaticResource FinanceRowStyle}" CellStyle="{StaticResource FinanceCellStyle}">
+      <DataGrid.Columns>
+       <DataGridTemplateColumn Header="" Width="44"><DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanOperate}" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+       <DataGridTemplateColumn Header="文件 / 来源" Width="2.2*" MinWidth="180"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Center" Margin="8,8"><TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"/><TextBlock Text="{Binding SourceDetail}" Style="{StaticResource Caption}" FontSize="12" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding SourceDetail}"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+       <DataGridTextColumn Header="PDF数" Binding="{Binding PdfCountText}" Width="70"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTemplateColumn Header="状态" Width="110"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border BorderBrush="{Binding StatusColor}" BorderThickness="1" CornerRadius="3" Padding="6,2" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+       <DataGridTemplateColumn Header="操作" Width="126"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0">
+        <ui:Button Icon="{ui:SymbolIcon ArrowDownload24}" Style="{StaticResource IconButton}" ToolTip="导出此报销单" Command="{Binding DataContext.ExportRowCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" IsEnabled="{Binding IsRecognized}"/>
+        <ui:Button Icon="{ui:SymbolIcon Print24}" Style="{StaticResource IconButton}" ToolTip="打印此报销单" Command="{Binding DataContext.PrintRowCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" IsEnabled="{Binding CanOperate}"/>
+        <ui:Button Icon="{ui:SymbolIcon Search24}" Style="{StaticResource IconButton}" ToolTip="识别发票" Command="{Binding DataContext.RecognizeCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" IsEnabled="{Binding CanOperate}"/>
+       </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+      </DataGrid.Columns>
+     </ui:DataGrid>
+     <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="14,10"><TextBlock Text="支持 xlsx 报销单与 zip / rar 压缩包；合法报销单将提取内嵌发票 PDF。" Style="{StaticResource Caption}" TextWrapping="Wrap"/></Border>
+    </Grid>
+   </Border>
+   <GridSplitter Grid.Column="1" Width="16" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="Transparent" ShowsPreview="True"/>
+   <!-- 右：发票明细 -->
+   <Border Grid.Column="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <DockPanel Margin="14,12" LastChildFill="False">
+      <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+       <Border Width="32" Height="32" CornerRadius="8" Background="#253D58" VerticalAlignment="Center"><ui:SymbolIcon Symbol="Receipt24" FontSize="17" Foreground="#6AD4CE"/></Border>
+       <TextBlock Text="发票明细" FontSize="16" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center"/>
+       <Border Background="#253D58" CornerRadius="10" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Center"><TextBlock Text="{Binding SelectedReimbursementName}" FontSize="12" Foreground="{StaticResource SecondaryBrush}"/></Border>
+      </StackPanel>
+     </DockPanel>
+     <ui:DataGrid Grid.Row="1" ItemsSource="{Binding Invoices}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" CanUserResizeRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#405365" BorderThickness="0" Background="#202E3B" RowHeaderWidth="0" MinRowHeight="48" EnableRowVirtualization="True" RowStyle="{StaticResource FinanceRowStyle}" CellStyle="{StaticResource FinanceCellStyle}">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="序号" Binding="{Binding Index}" Width="54"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTextColumn Header="发票号" Binding="{Binding Number}" Width="1.5*" MinWidth="140"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="6,0"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="ToolTip" Value="{Binding Number}"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTextColumn Header="类型" Binding="{Binding Kind}" Width="1*" MinWidth="110"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="6,0"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="ToolTip" Value="{Binding Kind}"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTextColumn Header="税率" Binding="{Binding TaxRate}" Width="70"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTextColumn Header="税额" Binding="{Binding TaxAmountText}" Width="100"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0,8,0"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTextColumn Header="价税合计" Binding="{Binding AmountText}" Width="120"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0,8,0"/><Setter Property="FontWeight" Value="SemiBold"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTextColumn Header="开票日期" Binding="{Binding IssueDate}" Width="108"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTemplateColumn Header="状态" Width="108"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border BorderBrush="{Binding StatusColor}" BorderThickness="1" CornerRadius="3" Padding="6,2" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+       <DataGridTemplateColumn Header="预览" Width="58"><DataGridTemplateColumn.CellTemplate><DataTemplate><ui:Button Icon="{ui:SymbolIcon Eye24}" Style="{StaticResource IconButton}" ToolTip="预览发票 PDF" IsEnabled="{Binding CanPreview}" Command="{Binding DataContext.PreviewInvoiceCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+      </DataGrid.Columns>
+     </ui:DataGrid>
+     <!-- 空状态 -->
+     <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding DetailEmpty, Converter={StaticResource BoolVisibility}}">
+      <ui:SymbolIcon Symbol="Receipt24" FontSize="44" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center"/>
+      <TextBlock Text="暂无发票明细" FontSize="18" FontWeight="SemiBold" Margin="0,14,0,6" HorizontalAlignment="Center"/>
+      <TextBlock Text="选择左侧报销单，点击「识别」提取并识别内嵌发票" Style="{StaticResource Caption}" HorizontalAlignment="Center"/>
+     </StackPanel>
+    </Grid>
+   </Border>
+  </Grid>
+  <!-- 状态栏 -->
+  <Border Grid.Row="3" Margin="24,8,24,0" Background="#213D3D" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="12,8">
+   <DockPanel LastChildFill="False">
+    <ui:Button DockPanel.Dock="Right" Content="取消" Icon="{ui:SymbolIcon Dismiss24}" Command="{Binding CancelCommand}" Padding="10,4" Margin="8,0,0,0"/>
+    <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" VerticalAlignment="Center" Style="{StaticResource Caption}" Margin="0,0,8,0"/>
+    <ProgressBar DockPanel.Dock="Right" Width="180" Height="8" Minimum="0" Maximum="100" Value="{Binding Progress, Mode=OneWay}" IsIndeterminate="{Binding IsIndeterminate}" VerticalAlignment="Center" Margin="0,0,10,0" Background="#2A3A4A" Foreground="#6AD4CE"/>
+   </DockPanel>
+  </Border>
+  <TextBlock Grid.Row="4" Margin="24,8,24,12" Text="{Binding Notice}" Foreground="#E0A83C" TextWrapping="Wrap" Visibility="{Binding HasNotice, Converter={StaticResource BoolVisibility}}"/>
+ </Grid>
+</ui:FluentWindow>

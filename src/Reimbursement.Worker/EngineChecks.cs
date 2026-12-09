@@ -25,7 +25,53 @@ internal static class EngineChecks
         var merged=SettingsStore.Load(legacy);
         SelfTests.Assert(merged.Companies.Count==1&&merged.Companies[0].Name=="合肥诚纬科技有限公司"&&merged.Office=="wps","公司以预置配置为准、办公软件偏好保留");
         SelfTests.Assert(!merged.Companies.Any(c=>c.Name=="中国直升机设计研究所"),"已删除公司不从旧配置恢复");
-        return new(Target:"14 项业务/配置检查通过");
+        // 财务专用：登录凭据取自默认配置，且不被用户侧 settings.json 覆盖（避免本地凭据被篡改）
+        var fin=SettingsStore.Load();
+        SelfTests.Assert(fin.Finance.Account=="yz"&&fin.Finance.Password=="16204","财务默认登录凭据");
+        var finOverride=Path.Combine(request.WorkDirectory,"fin-override.json");
+        SettingsStore.Save(new AppSettings{Finance=new FinanceAuth("hacker","wrong")},finOverride);
+        var finMerged=SettingsStore.Load(finOverride);
+        SelfTests.Assert(finMerged.Finance.Account=="yz"&&finMerged.Finance.Password=="16204","财务凭据不被用户配置覆盖");
+        // 年终奖个税：年度税率表边界（应纳税所得额 → 税额）
+        SelfTests.Assert(BonusTaxCalculator.YearIncomeTax(0m)==0m,"年度税：所得额为0不征税");
+        SelfTests.Assert(BonusTaxCalculator.YearIncomeTax(36000m)==1080m,"年度税：36000 按3%档");
+        SelfTests.Assert(BonusTaxCalculator.YearIncomeTax(144000m)==11880m,"年度税：144000 按10%档");
+        SelfTests.Assert(BonusTaxCalculator.YearIncomeTax(230000m)==29080m,"年度税：230000 按20%档");
+        // 年终奖个税：单独计税，速算扣除数只减一次（多发1元税额暴增是盲区根因）
+        SelfTests.Assert(BonusTaxCalculator.BonusSeparatedTax(36000m)==1080m,"奖金单独计税：36000 按3%");
+        SelfTests.Assert(BonusTaxCalculator.BonusSeparatedTax(36001m)==3390.10m,"奖金单独计税：36001 落入10%档");
+        // 年终奖两方案对比（附件样例：工资30万、三险一金3.6万、专项附加2.4万、奖金5万）
+        var plan=BonusTaxCalculator.Compare(300000m,36000m,24000m,0m,50000m);
+        SelfTests.Assert(plan.SalaryTaxableIncome==180000m,"样例：工资应纳税所得额 18万");
+        SelfTests.Assert(plan.TaxMerge==29080m,"样例：方案A并入税额 29080");
+        SelfTests.Assert(plan.TaxSeparate==23870m,"样例：方案B单独税额 23870");
+        SelfTests.Assert(!plan.BetterMerge&&plan.TaxSaving==5210m,"样例：方案B更优，节税 5210");
+        // 盲区判定：奖金落入 (临界点, 上限] 时建议下调到临界点
+        SelfTests.Assert(BonusTaxCalculator.IsInBlindZone(36001m,out var s1)&&s1==36000m,"盲区：36001 落入，建议 36000");
+        SelfTests.Assert(!BonusTaxCalculator.IsInBlindZone(36000m,out _),"盲区：临界点本身不算落入");
+        SelfTests.Assert(BonusTaxCalculator.IsInBlindZone(38566.67m,out _),"盲区：38566.67 为上限，仍落入");
+        SelfTests.Assert(!BonusTaxCalculator.IsInBlindZone(38566.68m,out _),"盲区：超过上限不落入");
+        // 总包拆分：总预算50万，最优拆分项税低于全部计入工资，且最优奖金本身不落入盲区
+        var split=BonusTaxCalculator.OptimalSplit(500000m,36000m,24000m,0m);
+        SelfTests.Assert(split.TaxSavingVsAllSalary>0m,"总包拆分：最优拆分比全工资节税");
+        SelfTests.Assert(!BonusTaxCalculator.IsInBlindZone(split.OptimalBonus,out _),"总包拆分：最优奖金不落入盲区");
+        // ===== 财务专用：无外部依赖的逻辑断言（端到端 extract 用真实报销单在命令行另验）=====
+        // finance-scan：非法 xlsx（非 OOXML）不应入库，应记入错误列表
+        var badXlsx=Path.Combine(request.WorkDirectory,"bad-reimb.xlsx");File.WriteAllText(badXlsx,"not a real xlsx");
+        var scanR=WorkerOperations.Run(new WorkerRequest("finance-scan",request.WorkDirectory,Inputs:[badXlsx]));
+        SelfTests.Assert(scanR.Files?.Count==0&&(scanR.Errors?.Count??0)>=1,"finance-scan：非法报销单不入库、记错误");
+        // finance-recognize：不存在的 PDF 应记入错误，且不中断整批
+        var missingPdf=Path.Combine(request.WorkDirectory,"nope.pdf");
+        var recR=WorkerOperations.Run(new WorkerRequest("finance-recognize",request.WorkDirectory,Inputs:[missingPdf]));
+        SelfTests.Assert(recR.Invoices?.Count==0&&(recR.Errors?.Count??0)==1,"finance-recognize：失败票记入错误不中断");
+        // finance-export：按 序号_发票号 命名，识别失败（无对应 invoice）的用 未知
+        var p1=Path.Combine(request.WorkDirectory,"a.pdf");File.WriteAllBytes(p1,[1,2,3]);
+        var p2=Path.Combine(request.WorkDirectory,"b.pdf");File.WriteAllBytes(p2,[4,5,6]);
+        var inv=new Invoice(p1,"origin","hash","INV/001","2026-01-01","2026-01-01","消费日期","其他费用",100m,"测试公司",1,"",company.TaxNumber);
+        var outDir=Path.Combine(request.WorkDirectory,"fin-export-out");
+        var expR=WorkerOperations.Run(new WorkerRequest("finance-export",request.WorkDirectory,Inputs:[p1,p2],Invoices:[inv],Target:outDir));
+        SelfTests.Assert(File.Exists(Path.Combine(outDir,"1_INV_001.pdf"))&&File.Exists(Path.Combine(outDir,"2_未知.pdf")),"finance-export：序号_发票号命名，非法字符转义，失败用未知");
+        return new(Target:"30 项业务/配置检查通过");
     }
 }
 
