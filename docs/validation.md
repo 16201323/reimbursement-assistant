@@ -280,3 +280,7 @@ artifacts/finance-tax-tools-20261209/：
 - 源水利xlsx SHA256前后仍为438ABAA8A0602E7A0545677895EAFCE9D2948FE74B375471214F149E131DA3F8；git diff --check通过。
 
 边界：未替用户认定中小微或实际计费基数，未直接提交税务申报；未做所有真实凭证组合、所有高DPI/多显示器或税务机关端实报验收；新政策需更新当前核验版本。台账当前为本地JSON，不包含新增Excel导入导出需求。未将此次测试称为独立税务合规认证、万票识别或Office兼容验收。
+
+## 2026-12-09：0.2.27 正式发布完成
+
+源码提交a2e96555450639ab7e64cd201cc28eee35b82044已推送main；GitHub v0.2.27为Stable/Latest，非草稿、非预发布。EXE74294724字节，SHA256 9B9FFB7AC9C529FF04122182586AFC8D5E742C8DEEF8ECF06F166D1911DBC276；EXE、SHA256SUMS.txt与签名update-manifest.json三资产均uploaded，远端EXE摘要及字节数与本地一致。最终正式单文件--self-test退出0，88条PASS；清单公钥验签通过。证据artifacts/published-0.2.27-checks.txt、artifacts/release-0.2.27-build.txt和artifacts/logs/20261209-234811/。发布链接https://github.com/16201323/reimbursement-assistant/releases/tag/v0.2.27 。不扩展此前税务、真实票型或物理打印验收范围。
