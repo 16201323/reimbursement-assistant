@@ -88,6 +88,12 @@ internal static partial class WorkerOperations
         finally{started?.Dispose();if(File.Exists(next))try{File.Delete(next);}catch(IOException){}}
         return new(Target:target);
     }
+    // discover 扫描的文件扩展名集合：默认仅 PDF（发票报销）；ImagesOnly=true 时切换为付款截图图片（无票报销）
+    private static readonly string[] ImageExtensions = [".jpg", ".jpeg", ".png", ".heic"];
+    private static bool IsScannable(string path, bool imagesOnly)
+        => imagesOnly
+            ? ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)
+            : Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
     private static WorkerResult Discover(WorkerRequest r)
     {
         var result = new List<DiscoveredFile>(); var errors = new List<ImportProblem>();
@@ -108,7 +114,7 @@ internal static partial class WorkerOperations
                         queue.Enqueue((child,Path.Combine(entry.Origin,Path.GetFileName(child)),entry.Sources,entry.Ancestors));
                     }
                 }
-                else if (Path.GetExtension(entry.Path).Equals(".pdf",StringComparison.OrdinalIgnoreCase))
+                else if (IsScannable(entry.Path, r.ImagesOnly))
                 {
                     using var input=File.OpenRead(entry.Path);
                     var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input));

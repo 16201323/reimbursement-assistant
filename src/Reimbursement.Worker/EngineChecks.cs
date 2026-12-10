@@ -1,3 +1,5 @@
+using System.IO.Compression;
+
 internal static class EngineChecks
 {
     public static WorkerResult Run(WorkerRequest request)
@@ -84,7 +86,19 @@ internal static class EngineChecks
         SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.VoidSubstitute(50m,100m),0m),"对冲：替票未超额无作废");
         SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.NoInvoicePayable(50m,100m),50m),"对冲：部分覆盖时无票应付=无票-替票");
         SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.InvoicedPayable(1000m,150m,100m)+AmountMath.NoInvoicePayable(150m,100m),AmountMath.TotalPayable(1000m,100m)),"对冲：有票应付+无票应付恒等于总应付");
-        return new(Target:"41 项业务/配置检查通过");
+        // discover 图片模式（无票报销导入）：仅收集 jpg/png/jpeg/heic，非图片静默跳过且不进异常列表；压缩包内图片同样被解压收集
+        var imgDir=Path.Combine(request.WorkDirectory,"img-scan");Directory.CreateDirectory(imgDir);
+        File.WriteAllBytes(Path.Combine(imgDir,"a.jpg"),[1,2,3]);
+        File.WriteAllBytes(Path.Combine(imgDir,"b.png"),[4,5,6]);
+        File.WriteAllText(Path.Combine(imgDir,"c.txt"),"skip me");
+        var imgR=WorkerOperations.Run(new WorkerRequest("discover",request.WorkDirectory,Inputs:[imgDir],ImagesOnly:true));
+        SelfTests.Assert(imgR.Files?.Count==2,"discover 图片模式：jpg/png 被收集，txt 静默跳过");
+        SelfTests.Assert((imgR.Errors?.Count??0)==0,"discover 图片模式：跳过的 txt 不记入异常列表");
+        var zipPath=Path.Combine(request.WorkDirectory,"imgs.zip");if(File.Exists(zipPath))File.Delete(zipPath);
+        using(var zs=File.Create(zipPath))using(var zip=new ZipArchive(zs,ZipArchiveMode.Create)){var en=zip.CreateEntry("in-zip.jpg");using var es=en.Open();es.Write([7,8,9],0,3);}
+        var zipR=WorkerOperations.Run(new WorkerRequest("discover",request.WorkDirectory,Inputs:[zipPath],ImagesOnly:true));
+        SelfTests.Assert(zipR.Files?.Count==1,"discover 图片模式：压缩包内图片被解压收集");
+        return new(Target:"44 项业务/配置检查通过");
     }
 }
 

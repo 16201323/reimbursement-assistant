@@ -27,12 +27,14 @@ public record FinanceAuth(string Account, string Password);
 public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs = null, string? File = null,
     int Page = 1, string? Source = null, string? Target = null, string? Month = null,
     string Office = "auto", List<Invoice>? Invoices = null, bool NewWorkbook = true,
-    int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null, InvoiceManualEdit? ManualEdit = null, InvoiceCorrectionAudit? PreviousCorrection = null);
+    int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null, InvoiceManualEdit? ManualEdit = null, InvoiceCorrectionAudit? PreviousCorrection = null,
+    bool ImagesOnly = false, string ExportMode = "all", List<NoInvoicePayment>? NoInvoicePayments = null);
 public record ImportProblem(string Origin, string Message, string? Path = null);
 public record FinanceInvoiceMetadata(string Number, string Seller, decimal? Amount);
 public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
-    string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null, InvoiceDraft? Draft = null);
+    string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null, InvoiceDraft? Draft = null,
+    List<NoInvoicePayment>? NoInvoicePayments = null);
 public static class ConsumptionTypes
 {
     public static string Canonical(string subtype) => subtype switch { "酒类购货" => "其他商品或服务", "铁路乘车" => "铁路", _ => subtype };
