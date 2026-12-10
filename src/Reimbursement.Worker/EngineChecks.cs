@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 
 internal static class EngineChecks
@@ -98,7 +99,52 @@ internal static class EngineChecks
         using(var zs=File.Create(zipPath))using(var zip=new ZipArchive(zs,ZipArchiveMode.Create)){var en=zip.CreateEntry("in-zip.jpg");using var es=en.Open();es.Write([7,8,9],0,3);}
         var zipR=WorkerOperations.Run(new WorkerRequest("discover",request.WorkDirectory,Inputs:[zipPath],ImagesOnly:true));
         SelfTests.Assert(zipR.Files?.Count==1,"discover 图片模式：压缩包内图片被解压收集");
-        return new(Target:"44 项业务/配置检查通过");
+        // ===== 无票报销：导出协议测试（需本机 Excel + 模板夹具，环境不满足时跳过，不影响基线 44 项）=====
+        // 守卫：仅当注册表存在 Excel CLSID、模板与真实 PDF 夹具都在时才跑真实导出+回读；无 Excel 环境保持基线全绿
+        bool officeReady = false;
+        try { officeReady = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"CLSID\{00024500-0000-0000-C000-000000000046}\LocalServer32") is not null; } catch { }
+        string protoTpl = @"D:\Work\诚纬公司\诚纬公司报销单整理助手\报销单模板\11月度报销单-空白模板.xlsx";
+        string protoFixture = @"D:\Work\诚纬公司\诚纬公司报销单整理助手\CSharp全流程验证\输入原件";
+        int protoPassed = 0; string protoNote = "";
+        if (officeReady && File.Exists(protoTpl) && Directory.Exists(protoFixture))
+        {
+            string pdfA = Path.Combine(protoFixture, "invoice_0001.pdf");
+            string pdfB = Path.Combine(protoFixture, "invoice_0002.pdf");
+            if (File.Exists(pdfA) && File.Exists(pdfB))
+            {
+                // 辅助：从回读单元格字典取金额（OOXML 数字存为不变区域字符串）
+                static decimal Amt(Dictionary<string, string> c, string k) => decimal.TryParse(c.GetValueOrDefault(k, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0m;
+                var monthlyA = new Invoice(pdfA, "o1.pdf", "HASH_A1", "25329116804002796156", "2025-07-10", "2025-07-10", "乘车日期", "交通票据", 220m, "中国直升机设计研究所", 1, "", "12100000858260583P");
+                var noA = new List<NoInvoicePayment> { new("a.jpg", "IMG_A", "2025-07-12", "其他费用", 60m, true), new("b.jpg", "IMG_B", "2025-07-13", "交通票据", 40m, true) };
+                var assetsA = Path.Combine(request.WorkDirectory, "proto-assets"); Directory.CreateDirectory(assetsA);
+                int days = DateTime.DaysInMonth(2025, 7); int tr = days + 2; // tr = 总计行号
+                // 场景1 超额：替票 150 > 无票合计 100 → 已开票多出「未开票金额」「新开票可付金额」两行，应付款用有效替票 100
+                var subOver = new Invoice(pdfB, "o2.pdf", "HASH_B1", "SUB001", "2025-07-11", "2025-07-11", "消费日期", "其他费用", 150m, "中国直升机设计研究所", 1, "", "12100000858260583P", Purpose: InvoicePurposes.Substitute);
+                var targetOver = Path.Combine(request.WorkDirectory, "proto-over.xlsx");
+                Office.Export(new OfficeJob("excel", protoTpl, targetOver, "2025-07", new() { monthlyA, subOver }, new() { "25329116804002796156", "SUB001" }, assetsA, true, Patch: false, NoInvoices: noA, ExportMode: "invoiced"));
+                var cOver = WorkbookPackage.Cells(WorkbookPackage.Read(targetOver), WorkbookPackage.SheetPart(WorkbookPackage.Read(targetOver), "已开票"));
+                SelfTests.Assert(cOver.GetValueOrDefault("E" + (tr + 1)) == "新开票", "导出超额：已开票 E(tr+1)=新开票"); protoPassed++;
+                SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cOver, "F" + (tr + 1)), 150m), "导出超额：新开票 F=替票合计 150"); protoPassed++;
+                SelfTests.Assert(cOver.GetValueOrDefault("E" + (tr + 2)) == "未开票金额", "导出超额：E(tr+2)=未开票金额"); protoPassed++;
+                SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cOver, "F" + (tr + 2)), 100m), "导出超额：未开票金额 F=无票合计 100"); protoPassed++;
+                SelfTests.Assert(cOver.GetValueOrDefault("E" + (tr + 3)) == "新开票可付金额", "导出超额：E(tr+3)=新开票可付金额"); protoPassed++;
+                SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cOver, "F" + (tr + 3)), 100m), "导出超额：新开票可付金额 F=有效替票 100"); protoPassed++;
+                SelfTests.Assert(cOver.GetValueOrDefault("E" + (tr + 4)) == "应付款", "导出超额：E(tr+4)=应付款"); protoPassed++;
+                SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cOver, "F" + (tr + 4)), 320m), "导出超额：应付款 F=月度 220+有效替票 100=320"); protoPassed++;
+                // 场景2 非超额：替票 50 ≤ 无票 100 → 只有新开票 + 应付款两行，无超额说明行
+                var subOk = subOver with { Sha256 = "HASH_B2", Number = "SUB002", Amount = 50m };
+                var targetOk = Path.Combine(request.WorkDirectory, "proto-nonover.xlsx");
+                Office.Export(new OfficeJob("excel", protoTpl, targetOk, "2025-07", new() { monthlyA, subOk }, new() { "25329116804002796156", "SUB002" }, assetsA, true, Patch: false, NoInvoices: noA, ExportMode: "invoiced"));
+                var cOk = WorkbookPackage.Cells(WorkbookPackage.Read(targetOk), WorkbookPackage.SheetPart(WorkbookPackage.Read(targetOk), "已开票"));
+                SelfTests.Assert(cOk.GetValueOrDefault("E" + (tr + 1)) == "新开票", "导出非超额：E(tr+1)=新开票"); protoPassed++;
+                SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cOk, "F" + (tr + 1)), 50m), "导出非超额：新开票 F=替票 50"); protoPassed++;
+                SelfTests.Assert(cOk.GetValueOrDefault("E" + (tr + 2)) == "应付款", "导出非超额：E(tr+2)=应付款"); protoPassed++;
+                SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cOk, "F" + (tr + 2)), 270m), "导出非超额：应付款 F=月度 220+替票 50=270"); protoPassed++;
+                SelfTests.Assert(cOk.GetValueOrDefault("E" + (tr + 3)) != "未开票金额" && cOk.GetValueOrDefault("E" + (tr + 3)) != "新开票可付金额", "导出非超额：无超额说明行"); protoPassed++;
+                protoNote = $"；导出协议 {protoPassed} 项通过（Excel 环境）";
+            }
+        }
+        return new(Target:"44 项业务/配置检查通过" + protoNote);
     }
 }
 

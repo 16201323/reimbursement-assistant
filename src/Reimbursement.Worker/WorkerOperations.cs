@@ -190,7 +190,7 @@ internal static partial class WorkerOperations
         var kind=r.Office;
         if(kind=="auto")kind=Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"CLSID\{00024500-0000-0000-C000-000000000046}\LocalServer32") is not null?"excel":"wps";
         if(kind is not ("excel" or "wps"))throw new InvalidDataException("办公软件设置无效");
-        var job=new OfficeJob(kind,r.Source!,r.Target!,r.Month!,all,all.Select(i=>i.Identity).ToList(),assets,r.NewWorkbook,TypographySource:r.TypographySource);
+        var job=new OfficeJob(kind,r.Source!,r.Target!,r.Month!,all,all.Select(i=>i.Identity).ToList(),assets,r.NewWorkbook,TypographySource:r.TypographySource,NoInvoices:r.NoInvoicePayments,ExportMode:r.ExportMode);
         Program.Progress("生成报销单",0,all.Count);Office.Export(job);
         RecognitionWorkbookCorrections.Write(job.Target, all);
         Program.Progress("回读核验",all.Count,all.Count);WorkbookVerifier.Check(job);

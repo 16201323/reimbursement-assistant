@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal record OfficeJob(string Kind,string Source,string Target,string Month,List<Invoice> All,List<string> NewNumbers,string Assets,bool NewWorkbook,bool Patch=true,bool SetTestNote=false,bool SaveOnly=false,string? TypographySource=null);
+internal record OfficeJob(string Kind,string Source,string Target,string Month,List<Invoice> All,List<string> NewNumbers,string Assets,bool NewWorkbook,bool Patch=true,bool SetTestNote=false,bool SaveOnly=false,string? TypographySource=null,List<NoInvoicePayment>? NoInvoices=null,string ExportMode="all");
 internal static class Office
 {
     [DllImport("ole32.dll",PreserveSig=false)] static extern void CoCreateInstance(in Guid clsid,IntPtr outer,uint context,in Guid iid,[MarshalAs(UnmanagedType.IDispatch)]out object instance);
@@ -48,13 +48,36 @@ internal static class Office
             if(days<previousDays)s.Rows[$"{days+2}:{previousDays+1}"].Delete();
             for(int day=1;day<=days;day++){s.Cells[day+1,1].Value2=month.AddDays(day-1).ToOADate();s.Cells[day+1,1].NumberFormat="yyyymmdd";}
             s.Cells[days+2,1].Value2="总计";
-            s.Range[$"A{days+3}:F{days+4}"].Interior.Pattern=-4142;
-            s.Cells[days+3,5].Value2="新开票";
-            s.Cells[days+3,6].Value2=(double)substitutes.Sum(i=>i.Amount);
-            s.Cells[days+4,5].Value2="应发";
-            s.Cells[days+4,6].Formula=$"=SUM(F{days+2}:F{days+3})";
-            s.Range[$"F{days+3}:F{days+4}"].NumberFormat="0.00";
-            s.Rows[days+3].RowHeight=80;s.Rows[days+4].RowHeight=40;
+            // 无票对冲：无票仅计已确认记录；替票超额（替票>无票且存在无票）时透明展示作废，应付款用有效替票额
+            decimal noInvoiceTotal = job.NoInvoices?.Where(n => n.Confirmed).Sum(n => n.Amount) ?? 0m;
+            decimal substituteTotal = substitutes.Sum(i => i.Amount);
+            bool overSubstitute = noInvoiceTotal > 0m && substituteTotal > noInvoiceTotal;
+            // 先清空尾部区域旧内容（追加场景可能残留上一次的超额行/旧应发），再写入
+            s.Range[$"A{days+3}:F{days+6}"].Interior.Pattern = -4142;
+            s.Range[$"E{days+3}:F{days+6}"].ClearContents();
+            // Row days+3 新开票：始终写原始上传替票合计
+            s.Cells[days+3, 5].Value2 = "新开票";
+            s.Cells[days+3, 6].Value2 = (double)decimal.Round(substituteTotal, 2, MidpointRounding.AwayFromZero);
+            if (overSubstitute)
+            {
+                // 超额布局：未开票金额(days+4) + 新开票可付金额(days+5=有效替票) + 应付款(days+6=月度+有效替票)
+                s.Cells[days+4, 5].Value2 = "未开票金额";
+                s.Cells[days+4, 6].Value2 = (double)decimal.Round(noInvoiceTotal, 2, MidpointRounding.AwayFromZero);
+                s.Cells[days+5, 5].Value2 = "新开票可付金额";
+                s.Cells[days+5, 6].Value2 = (double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
+                s.Cells[days+6, 5].Value2 = "应付款";
+                s.Cells[days+6, 6].Value2 = (double)decimal.Round(monthly.Sum(i => i.Amount) + AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
+                s.Range[$"F{days+3}:F{days+6}"].NumberFormat = "0.00";
+                s.Rows[days+3].RowHeight = 80; s.Rows[days+4].RowHeight = 40; s.Rows[days+5].RowHeight = 40; s.Rows[days+6].RowHeight = 40;
+            }
+            else
+            {
+                // 非超额（无无票或替票≤无票）：替票全部有效，保持两行布局；文案由原"应发"统一为"应付款"，公式不变（回归保护金额行为）
+                s.Cells[days+4, 5].Value2 = "应付款";
+                s.Cells[days+4, 6].Formula = $"=SUM(F{days+2}:F{days+3})";
+                s.Range[$"F{days+3}:F{days+4}"].NumberFormat = "0.00";
+                s.Rows[days+3].RowHeight = 80; s.Rows[days+4].RowHeight = 40;
+            }
             var starts=new int[4];var sizes=new int[4];var headers=new string[4];int next=7;
             for(int i=0;i<4;i++)
             {
@@ -64,7 +87,7 @@ internal static class Office
             int noteColumn=next;if(!Convert.ToString(s.Cells[1,noteColumn].Value2)!.Contains("备注"))throw new InvalidDataException("备注表头未找到");
             if(job.SetTestNote){s.Cells[2,noteColumn].Value2="技术验证备注：首日保留";s.Cells[2,noteColumn].Font.Bold=true;s.Cells[days+2,noteColumn].Value2="技术验证备注：总计保留";}
             var noteBefore=new List<(int Row,string Value,string Bold)>();
-            for(int row=2;row<=days+4;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",Convert.ToString(s.Cells[row,noteColumn].Font.Bold)??""));
+            for(int row=2;row<=days+6;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",Convert.ToString(s.Cells[row,noteColumn].Font.Bold)??""));
             for(int i=0;i<4;i++)s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]].UnMerge();
             int addedColumns=0;
             for(int i=0;i<4;i++)
