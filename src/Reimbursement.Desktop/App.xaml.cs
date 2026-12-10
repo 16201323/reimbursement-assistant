@@ -105,6 +105,9 @@ public partial class App : Application
                 text += Checks.FinanceChecks.Run(e.Args.Contains("--capture"));
                 text += await Checks.PdfPreviewChecks.RunAsync();
                 text += Checks.FinanceNavigationChecks.Run();
+                // 无票报销自检：乱序/空态防御（Review Focus 6）
+                var ni = Checks.NoInvoiceChecks.Run(() => new ViewModels.MainViewModel(true));
+                failures += ni.Failures; text += ni.Text;
                 text += await Checks.TaxToolsChecks.RunAsync(e.Args.Contains("--capture"));
                 text += await Checks.TaxCodeChecks.RunAsync(e.Args.Contains("--capture"));
             }
