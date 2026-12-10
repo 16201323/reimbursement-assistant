@@ -31,6 +31,15 @@ internal static class WorkbookPackage
     {
         try{return SheetPart(p,name);}catch{return null;}
     }
+    // 读取未开票 sheet 的 CW_NOPAY: 前缀单元格，拼接去前缀后反序列化为无票记录列表。
+    // 找不到未开票 sheet、无前缀单元格或解析失败均返回 null（兼容旧版报销单，不报错）。
+    public static List<NoInvoicePayment>? ReadNoInvoiceMeta(Dictionary<string,byte[]> p)
+    {
+        var sheet=TrySheetPart(p,"未开票");if(sheet==null)return null;
+        var raw=string.Concat(Cells(p,sheet).Where(kv=>kv.Value.StartsWith("CW_NOPAY:")).OrderBy(kv=>kv.Key).Select(kv=>kv.Value["CW_NOPAY:".Length..]));
+        if(raw.Length==0)return null;
+        try{return JsonSerializer.Deserialize<List<NoInvoicePayment>>(raw);}catch{return null;}
+    }
     static string Resolve(string part,string target)=>new Uri(new Uri("https://xlsx.local/"+part),target).AbsolutePath.TrimStart('/');
     public static string RelPart(string sheet)=>Path.GetDirectoryName(sheet)!.Replace('\\','/')+"/_rels/"+Path.GetFileName(sheet)+".rels";
     public static Dictionary<string,string> Cells(Dictionary<string,byte[]> p,string sheet)

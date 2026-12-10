@@ -180,6 +180,29 @@ internal static class EngineChecks
                         var xNo = WorkbookPackage.Xml(pNo[sheetNo]);
                         int oleCount = xNo.Descendants(WorkbookPackage.M + "oleObject").Select(o => (string?)o.Attribute("shapeId") ?? o.Attribute(WorkbookPackage.R + "id")!.Value).Distinct().Count();
                         SelfTests.Assert(oleCount == 2, $"未开票：OLE 嵌入对象数=2（实际 {oleCount}）"); protoPassed++;
+                        // Task 5 RED：历史回读恢复无票记录 + 勾稽 + OLE 图片提取补 Path + 旧版兼容
+                        var recovered = WorkerOperations.RecoverNoInvoicePayments(pNo, request.WorkDirectory);
+                        SelfTests.Assert(recovered != null, "回读：uninvoiced 文件恢复出无票记录"); protoPassed++;
+                        if (recovered != null)
+                        {
+                            SelfTests.Assert(recovered.Count == 2, "回读：无票记录数=2"); protoPassed++;
+                            SelfTests.Assert(BusinessRules.MoneyEquals(recovered.Sum(n => n.Amount), 100m), "回读：无票金额合计=100"); protoPassed++;
+                            SelfTests.Assert(recovered.Any(n => n.Date == "2025-07-12" && n.Category == "交通票据" && n.Amount == 60m), "回读：7-12 交通票据 60"); protoPassed++;
+                            SelfTests.Assert(recovered.Any(n => n.Date == "2025-07-13" && n.Category == "其他费用" && n.Amount == 40m), "回读：7-13 其他费用 40"); protoPassed++;
+                            SelfTests.Assert(recovered.All(n => n.Confirmed), "回读：无票记录均已确认"); protoPassed++;
+                            // 勾稽：无票合计与未开票 sheet 总计行一致（恢复方法内部已校验，此处再显式断言）
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + tr), recovered.Sum(n => n.Amount)), "回读：无票合计与未开票总计勾稽"); protoPassed++;
+                            // OLE 图片提取补全 Path：每个恢复记录应有可读取的有效图片文件
+                            foreach (var n in recovered)
+                            {
+                                SelfTests.Assert(File.Exists(n.Path), $"回读：无票图片已提取到 Path（{n.Sha256}）"); protoPassed++;
+                                var bytes = File.ReadAllBytes(n.Path);
+                                SelfTests.Assert(bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50, $"回读：提取的图片为有效 PNG（{n.Sha256}）"); protoPassed++;
+                            }
+                        }
+                        // 旧版兼容：invoiced 导出文件无未开票 sheet → 返回 null（不报错）
+                        var pOver = WorkbookPackage.Read(targetOver);
+                        SelfTests.Assert(WorkerOperations.RecoverNoInvoicePayments(pOver, request.WorkDirectory) == null, "回读：无未开票 sheet 时返回 null（旧版兼容）"); protoPassed++;
                     }
                 }
                 protoNote = $"；导出协议 {protoPassed} 项通过（Excel 环境）";

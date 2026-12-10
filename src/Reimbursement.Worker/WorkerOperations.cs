@@ -198,7 +198,16 @@ internal static partial class WorkerOperations
     }
     public static WorkerResult ReadHistory(WorkerRequest r)
     {
-        var p=WorkbookPackage.Read(r.File!);var sheet=WorkbookPackage.SheetPart(p,"已开票");var cells=WorkbookPackage.Cells(p,sheet);var ns=WorkbookPackage.M;
+        var p=WorkbookPackage.Read(r.File!);
+        // 防御性：无票-only 文件（无已开票 sheet）仍可恢复无票记录返回；既无已开票也无未开票则报清晰错误，避免 SheetPart 抛异常
+        var sheet=WorkbookPackage.TrySheetPart(p,"已开票");
+        if(sheet==null)
+        {
+            var noOnly=RecoverNoInvoicePayments(p,r.WorkDirectory);
+            if(noOnly!=null)return new(Invoices:new(),NoInvoicePayments:noOnly);
+            throw new InvalidDataException("历史报销单没有已开票页，无法读取 PDF 原件");
+        }
+        var cells=WorkbookPackage.Cells(p,sheet);var ns=WorkbookPackage.M;
         if(!cells.GetValueOrDefault("A1","").Contains("时间") || !cells.GetValueOrDefault("B1","").Contains("住宿"))throw new InvalidDataException("历史报销单表头不匹配");
         var totalRows=cells.Where(k=>k.Value=="总计"&&k.Key.StartsWith('A')).ToArray();
         if(totalRows.Length!=1)throw new InvalidDataException("无法确定唯一总计行");
@@ -258,16 +267,37 @@ internal static partial class WorkerOperations
         for(int c=0;c<4;c++)
             if(!BusinessRules.MoneyEquals(AmountAt(WorkbookPackage.Column(c+2)+totalRow),invoices.Where(i=>i.Purpose==InvoicePurposes.Monthly&&i.Category==categories[c]).Sum(i=>i.Amount)))throw new InvalidDataException("历史月度分类合计与 PDF 不一致");
         if(!BusinessRules.MoneyEquals(AmountAt("F"+totalRow),invoices.Where(i=>i.Purpose==InvoicePurposes.Monthly).Sum(i=>i.Amount)))throw new InvalidDataException("历史总额与 PDF 不一致");
+        // 恢复无票记录（未开票 sheet 的 CW_NOPAY: JSON + OLE 图片提取）；同时取得无票合计用于替票对冲勾稽
+        var noPayments=RecoverNoInvoicePayments(p,r.WorkDirectory);
+        decimal noInvoiceTotal=noPayments?.Sum(n=>n.Amount)??0m;
         bool hasSubstituteArea=cells.GetValueOrDefault("E"+(totalRow+1))=="新开票";
         if(hasSubstituteArea)
         {
-            if(cells.GetValueOrDefault("E"+(totalRow+2))!="应发")throw new InvalidDataException("历史应发行缺失");
-            if(!BusinessRules.MoneyEquals(AmountAt("F"+(totalRow+1)),invoices.Where(i=>i.Purpose==InvoicePurposes.Substitute).Sum(i=>i.Amount)))throw new InvalidDataException("历史替票金额与 PDF 不一致");
-            if(!BusinessRules.MoneyEquals(AmountAt("F"+(totalRow+2)),invoices.Sum(i=>i.Amount)))throw new InvalidDataException("历史应发金额与 PDF 不一致");
-            var cellNodes=xml.Descendants(ns+"c").ToDictionary(e=>e.Attribute("r")!.Value);
-            if(WorkbookPackage.FormulaAt(cellNodes,"F"+(totalRow+2))!=$"SUM(F{totalRow}:F{totalRow+1})")throw new InvalidDataException("历史应发公式不一致");
+            // 兼容旧文案「应发」与 Task 3 新布局：非超额时应付款在 totalRow+2；
+            // 超额时 totalRow+2 是「未开票金额」、totalRow+3 是「新开票可付金额」，应付款下移到 totalRow+4
+            int payableRow=totalRow+2;
+            if(cells.GetValueOrDefault("E"+payableRow)=="未开票金额")payableRow=totalRow+4;
+            string payableLabel=cells.GetValueOrDefault("E"+payableRow)??"";
+            if(payableLabel!="应发"&&payableLabel!="应付款")throw new InvalidDataException("历史应付款行缺失");
+            decimal subSum=invoices.Where(i=>i.Purpose==InvoicePurposes.Substitute).Sum(i=>i.Amount);
+            if(!BusinessRules.MoneyEquals(AmountAt("F"+(totalRow+1)),subSum))throw new InvalidDataException("历史替票金额与 PDF 不一致");
+            if(payableRow==totalRow+2)
+            {
+                // 非超额布局：应付款 = 月度 + 替票（替票全部有效），且为 SUM 公式
+                if(!BusinessRules.MoneyEquals(AmountAt("F"+payableRow),invoices.Sum(i=>i.Amount)))throw new InvalidDataException("历史应付款金额与 PDF 不一致");
+                var cellNodes=xml.Descendants(ns+"c").ToDictionary(e=>e.Attribute("r")!.Value);
+                if(WorkbookPackage.FormulaAt(cellNodes,"F"+payableRow)!=$"SUM(F{totalRow}:F{totalRow+1})")throw new InvalidDataException("历史应付款公式不一致");
+            }
+            else if(noInvoiceTotal>0m)
+            {
+                // 超额布局且能恢复无票合计：应付款 = 月度 + 有效替票（替票被无票对冲后的有效部分）
+                decimal monthlySum=invoices.Where(i=>i.Purpose==InvoicePurposes.Monthly).Sum(i=>i.Amount);
+                decimal expected=monthlySum+AmountMath.EffectiveSubstitute(subSum,noInvoiceTotal);
+                if(!BusinessRules.MoneyEquals(AmountAt("F"+payableRow),expected))throw new InvalidDataException("历史应付款金额与无票对冲不一致");
+            }
+            // 超额布局但无未开票 sheet（invoiced-only 导出）：无法恢复无票合计，跳过应付款精确值校验，仅校验替票合计与行标签
         }
-        return new(Invoices:invoices,Month:month);
+        return new(Invoices:invoices,Month:month,NoInvoicePayments:noPayments);
     }
     [DllImport("ole32.dll",CharSet=CharSet.Unicode,PreserveSig=false)]
     private static extern void StgOpenStorage(string name,IntPtr priority,uint mode,IntPtr exclude,uint reserved,out IStorageRead storage);
@@ -286,6 +316,103 @@ internal static partial class WorkerOperations
             var payload=data.AsSpan(start,length);
             if(payload.LastIndexOf(System.Text.Encoding.ASCII.GetBytes("%%EOF"))<Math.Max(0,length-1024))throw new InvalidDataException("PDF 原件尾部缺失");
             return payload.ToArray();
+        }
+        finally{if(stream!=null)Marshal.ReleaseComObject(stream);Marshal.ReleaseComObject(storage);}
+    }
+
+    /// <summary>
+    /// 从未开票 sheet 恢复无票记录：先读 CW_NOPAY: JSON（兼容旧版返回 null），
+    /// 勾稽无票合计与未开票总计，再把 OLE 嵌入图片按对象名（NOPAY_<Sha256>）匹配提取到临时文件并补全 Path。
+    /// 任意单张图片提取失败仅跳过该条，不阻断整体恢复（防御性）。
+    /// </summary>
+    internal static List<NoInvoicePayment>? RecoverNoInvoicePayments(Dictionary<string,byte[]> p,string workDir)
+    {
+        var meta=WorkbookPackage.ReadNoInvoiceMeta(p);
+        if(meta==null||meta.Count==0)return meta; // null/空：兼容旧版（无未开票页或无 CW_NOPAY）
+        var sheet=WorkbookPackage.TrySheetPart(p,"未开票");if(sheet==null)return meta;
+        // 勾稽：无票记录合计 vs 未开票 sheet 总计行 F
+        var noCells=WorkbookPackage.Cells(p,sheet);
+        var noTotalRows=noCells.Where(k=>k.Value=="总计"&&k.Key.StartsWith('A')).ToArray();
+        if(noTotalRows.Length==1)
+        {
+            int tr=int.Parse(noTotalRows[0].Key[1..]);
+            if(decimal.TryParse(noCells.GetValueOrDefault("F"+tr)??"",NumberStyles.Float,CultureInfo.InvariantCulture,out var noTotal)
+               &&!BusinessRules.MoneyEquals(noTotal,meta.Sum(n=>n.Amount)))
+                throw new InvalidDataException("未开票历史合计与无票记录不一致");
+        }
+        // 从 drawing 读取 shapeId→对象名（NOPAY_<Sha256>），用于把嵌入图片匹配到记录
+        var shapeNames=ReadShapeNames(p,sheet);
+        var rels=WorkbookPackage.Xml(p[WorkbookPackage.RelPart(sheet)]).Root!.Elements().ToDictionary(e=>e.Attribute("Id")!.Value,e=>e.Attribute("Target")!.Value);
+        var xml=WorkbookPackage.Xml(p[sheet]);var ns=WorkbookPackage.M;
+        var result=meta.ToList();
+        foreach(var obj in xml.Descendants(ns+"oleObject").GroupBy(o=>(string?)o.Attribute("shapeId")??o.Attribute(WorkbookPackage.R+"id")!.Value).Select(g=>g.OrderByDescending(o=>o.Element(ns+"objectPr")!=null).First()))
+        {
+            var shapeId=(string?)obj.Attribute("shapeId");var id=obj.Attribute(WorkbookPackage.R+"id")?.Value;
+            if(id==null||!rels.TryGetValue(id,out var target))continue;
+            var part=new Uri(new Uri("https://xlsx.local/"+sheet),target).AbsolutePath.TrimStart('/');
+            if(!part.StartsWith("xl/embeddings/",StringComparison.Ordinal))continue;
+            // 按对象名匹配 Sha256：NOPAY_<Sha256>；找不到对应记录则跳过（不阻断）
+            var sha=shapeId!=null&&shapeNames.TryGetValue(shapeId,out var nm)&&nm.StartsWith("NOPAY_")?nm["NOPAY_".Length..]:null;
+            if(sha==null)continue;
+            int idx=result.FindIndex(x=>string.Equals(x.Sha256,sha,StringComparison.OrdinalIgnoreCase));
+            if(idx<0)continue;
+            var storageFile=Path.Combine(workDir,Guid.NewGuid()+".bin");File.WriteAllBytes(storageFile,p[part]);
+            var(img,ext)=ReadOleImage(storageFile);
+            if(img==null)continue;
+            var imgPath=Path.Combine(workDir,sha+"."+ext);File.WriteAllBytes(imgPath,img);
+            result[idx]=result[idx] with{Path=imgPath};
+        }
+        return result;
+    }
+
+    // 读取 sheet 的 drawing 部件，建立 shapeId→对象名映射（OLE 对象的 COM Name 存在 drawing 的 cNvPr/@name）
+    private static Dictionary<string,string> ReadShapeNames(Dictionary<string,byte[]> p,string sheet)
+    {
+        var map=new Dictionary<string,string>();
+        var rels=WorkbookPackage.Xml(p[WorkbookPackage.RelPart(sheet)]).Root!.Elements();
+        var drawingRel=rels.FirstOrDefault(e=>(string?)e.Attribute("Type")=="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing");
+        if(drawingRel==null)return map;
+        var drawingPart=new Uri(new Uri("https://xlsx.local/"+sheet),drawingRel.Attribute("Target")!.Value).AbsolutePath.TrimStart('/');
+        if(!p.ContainsKey(drawingPart))return map;
+        var dwg=WorkbookPackage.Xml(p[drawingPart]);
+        XNamespace xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+        foreach(var cNvPr in dwg.Descendants(xdr+"cNvPr"))
+        {
+            var id=(string?)cNvPr.Attribute("id");var name=(string?)cNvPr.Attribute("name");
+            if(id!=null&&name!=null)map[id]=name;
+        }
+        return map;
+    }
+
+    // 从 Ole10Native 流提取嵌入的图片原件（PNG/JPEG），返回字节与扩展名；非图片返回 (null,"")
+    internal static (byte[]? Image,string Ext) ReadOleImage(string path)
+    {
+        StgOpenStorage(path,IntPtr.Zero,0x10,IntPtr.Zero,0,out var storage);IStream? stream=null;
+        try
+        {
+            storage.OpenStream("\u0001Ole10Native",IntPtr.Zero,0x10,0,out stream);stream.Stat(out var stat,1);
+            var data=new byte[checked((int)stat.cbSize)];stream.Read(data,data.Length,IntPtr.Zero);
+            // PNG 签名：89 50 4E 47 0D 0A 1A 0A；负载前有 DWORD 长度，尾部须含 IEND 块
+            var png=new byte[]{0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A};
+            int start=data.AsSpan().IndexOf(png);
+            if(start>=4)
+            {
+                int length=System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start-4,4));
+                if(length>0&&length<=data.Length-start)
+                {
+                    var payload=data.AsSpan(start,length);
+                    if(payload.Length>=8&&payload.LastIndexOf(new byte[]{0x49,0x45,0x4E,0x44})>=length-8)return(payload.ToArray(),"png");
+                }
+            }
+            // JPEG 签名：FF D8 FF
+            var jpg=new byte[]{0xFF,0xD8,0xFF};
+            int jstart=data.AsSpan().IndexOf(jpg);
+            if(jstart>=4)
+            {
+                int length=System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(jstart-4,4));
+                if(length>0&&length<=data.Length-jstart)return(data.AsSpan(jstart,length).ToArray(),"jpg");
+            }
+            return(null,"");
         }
         finally{if(stream!=null)Marshal.ReleaseComObject(stream);Marshal.ReleaseComObject(storage);}
     }
