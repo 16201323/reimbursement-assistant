@@ -284,3 +284,7 @@ artifacts/finance-tax-tools-20261209/：
 ## 2026-12-09：0.2.27 正式发布完成
 
 源码提交a2e96555450639ab7e64cd201cc28eee35b82044已推送main；GitHub v0.2.27为Stable/Latest，非草稿、非预发布。EXE74294724字节，SHA256 9B9FFB7AC9C529FF04122182586AFC8D5E742C8DEEF8ECF06F166D1911DBC276；EXE、SHA256SUMS.txt与签名update-manifest.json三资产均uploaded，远端EXE摘要及字节数与本地一致。最终正式单文件--self-test退出0，88条PASS；清单公钥验签通过。证据artifacts/published-0.2.27-checks.txt、artifacts/release-0.2.27-build.txt和artifacts/logs/20261209-234811/。发布链接https://github.com/16201323/reimbursement-assistant/releases/tag/v0.2.27 。不扩展此前税务、真实票型或物理打印验收范围。
+
+## 2026-12-10：0.2.28 正式发布完成
+
+源码提交688ecf9b1763fe4ab218f8c4364890519aa8da34已推送main；GitHub v0.2.28为Stable/Latest，非草稿、非预发布。EXE74615618字节，SHA256 8D234DA890C3F6E4ECBA20E877F2C474EA1CBF55FF918DA200E3BCAE2E603163；EXE、SHA256SUMS.txt与签名update-manifest.json三资产均uploaded，远端EXE摘要及字节数与本地一致。最终正式单文件--self-test退出0；清单公钥验签通过。发布链接https://github.com/16201323/reimbursement-assistant/releases/tag/v0.2.28 。不扩展此前税务、真实票型或物理打印验收范围。
