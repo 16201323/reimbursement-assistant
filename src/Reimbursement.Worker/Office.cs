@@ -232,7 +232,8 @@ internal static class Office
         sNo.Cells[days+3,5].Value2="新开票";
         sNo.Cells[days+3,6].Value2=(double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal,noInvoiceTotal),2,MidpointRounding.AwayFromZero);
         sNo.Cells[days+4,5].Value2="应付款";
-        sNo.Cells[days+4,6].Value2=(double)decimal.Round(AmountMath.NoInvoicePayable(noInvoiceTotal,substituteTotal),2,MidpointRounding.AwayFromZero);
+        // 注意参数顺序：NoInvoicePayable(substitute, noInvoice) = max(无票−替票, 0)；超额时替票>无票 → 无票应付为 0
+        sNo.Cells[days+4,6].Value2=(double)decimal.Round(AmountMath.NoInvoicePayable(substituteTotal,noInvoiceTotal),2,MidpointRounding.AwayFromZero);
         sNo.Range[$"F{days+3}:F{days+4}"].NumberFormat="0.00";
         sNo.Rows[days+3].RowHeight=80;sNo.Rows[days+4].RowHeight=40;
         // JSON 元数据：序列化已确认无票记录，前缀 CW_NOPAY:，写数据区外单元格（AX 列起），字体白色隐藏；超 32767 拆分多格
@@ -259,6 +260,31 @@ internal static class Office
                 snapshots.Add(new{pay.Sha256,row,col=7+slot});
                 slot++;
             }
+        }
+    }
+
+    // 协议测试夹具：用 Excel COM 打开源文件并另存为目标，模拟外部应用交叉保存，
+    // 验证 CW_NOPAY 元数据与 OLE 嵌入图片在重存后不丢（本机无 WPS，WPS 路径需手动验证）
+    internal static void ResaveByExcel(string source,string target)
+    {
+        var clsid=new Guid("00024500-0000-0000-C000-000000000046");
+        CoCreateInstance(clsid,IntPtr.Zero,4u|0x80000u,new Guid("00020400-0000-0000-C000-000000000046"),out var instance);
+        dynamic app=instance;dynamic? book=null;uint officePid=0;
+        var existingPids=Process.GetProcesses().Select(p=>p.Id).ToHashSet();
+        try
+        {
+            app.Visible=false;app.DisplayAlerts=false;
+            try{GetWindowThreadProcessId(new IntPtr((int)app.Hwnd),out officePid);}catch{}
+            if(officePid!=0&&!existingPids.Contains((int)officePid)){long started=0;try{using var pr=Process.GetProcessById((int)officePid);started=pr.StartTime.ToUniversalTime().Ticks;}catch(ArgumentException){}Program.OwnedOffice[(int)officePid]=started;}
+            book=app.Workbooks.Open(Path.GetFullPath(source),0,false);
+            book.SaveAs(Path.GetFullPath(target),51); // 51 = xlOpenXMLWorkbook (.xlsx)
+            book.Close(false);
+        }
+        finally
+        {
+            if(book!=null)try{Marshal.FinalReleaseComObject(book);}catch{}
+            try{app.Quit();}catch{}
+            Marshal.FinalReleaseComObject(instance);
         }
     }
 }

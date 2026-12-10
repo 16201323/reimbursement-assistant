@@ -203,6 +203,42 @@ internal static class EngineChecks
                         // 旧版兼容：invoiced 导出文件无未开票 sheet → 返回 null（不报错）
                         var pOver = WorkbookPackage.Read(targetOver);
                         SelfTests.Assert(WorkerOperations.RecoverNoInvoicePayments(pOver, request.WorkDirectory) == null, "回读：无未开票 sheet 时返回 null（旧版兼容）"); protoPassed++;
+                        // Task 6 Step 1：all 模式导出——已开票与未开票两 sheet 共存，超额布局与未开票布局同时正确，对冲金额跨 sheet 一致
+                        var targetAll = Path.Combine(request.WorkDirectory, "proto-all.xlsx");
+                        Office.Export(new OfficeJob("excel", protoTpl, targetAll, "2025-07", new() { monthlyA, subOver }, new() { "25329116804002796156", "SUB001" }, assetsA, true, Patch: false, NoInvoices: noList, ExportMode: "all"));
+                        var pAll = WorkbookPackage.Read(targetAll);
+                        string? sAll = null; try { sAll = WorkbookPackage.SheetPart(pAll, "已开票"); } catch { }
+                        string? sNoAll = null; try { sNoAll = WorkbookPackage.SheetPart(pAll, "未开票"); } catch { }
+                        SelfTests.Assert(sAll is not null && sNoAll is not null, "all 模式：已开票与未开票两 sheet 共存"); protoPassed++;
+                        if (sAll is not null && sNoAll is not null)
+                        {
+                            var cAll = WorkbookPackage.Cells(pAll, sAll);
+                            var cNoAll = WorkbookPackage.Cells(pAll, sNoAll);
+                            // 已开票超额布局（替票 150 > 无票 100）：未开票金额/新开票可付金额/应付款三行
+                            SelfTests.Assert(cAll.GetValueOrDefault("E" + (tr + 2)) == "未开票金额" && cAll.GetValueOrDefault("E" + (tr + 3)) == "新开票可付金额" && cAll.GetValueOrDefault("E" + (tr + 4)) == "应付款", "all：已开票超额三行存在"); protoPassed++;
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cAll, "F" + (tr + 3)), 100m), "all：已开票新开票可付金额=有效替票 100"); protoPassed++;
+                            // 未开票布局：总计 + 新开票(有效替票) + 应付款(无票应付)
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoAll, "F" + tr), 100m), "all：未开票总计=无票合计 100"); protoPassed++;
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoAll, "F" + (tr + 1)), 100m), "all：未开票新开票=有效替票 100"); protoPassed++;
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoAll, "F" + (tr + 2)), 0m), "all：未开票应付款=无票应付 0"); protoPassed++;
+                            // 跨 sheet 一致：有效替票金额（已开票可付 == 未开票新开票）
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cAll, "F" + (tr + 3)), Amt(cNoAll, "F" + (tr + 1))), "all：两 sheet 有效替票金额一致"); protoPassed++;
+                            // 总应付勾稽：有票应付 + 无票应付 = 有票 + 无票（220 + 100）
+                            decimal invoicedPayable = Amt(cAll, "F" + (tr + 4));
+                            decimal noInvoicePayable = Amt(cNoAll, "F" + (tr + 2));
+                            SelfTests.Assert(BusinessRules.MoneyEquals(invoicedPayable + noInvoicePayable, 220m + 100m), "all：有票应付+无票应付=总应付(有票+无票)"); protoPassed++;
+                        }
+                        // Task 6 Step 2：Excel 交叉另存后回读——验证 CW_NOPAY 元数据与 OLE 图片在 Excel 重存后不丢
+                        // （本机无 WPS，Review Focus 2 的 WPS 路径需手动验证；Excel 路径必须自动通过）
+                        var targetCross = Path.Combine(request.WorkDirectory, "proto-uninvoiced-resaved.xlsx");
+                        Office.ResaveByExcel(targetNo, targetCross);
+                        var recCross = WorkerOperations.RecoverNoInvoicePayments(WorkbookPackage.Read(targetCross), request.WorkDirectory);
+                        SelfTests.Assert(recCross != null && recCross.Count == 2, "交叉另存：Excel 重存后无票记录不丢（2 条）"); protoPassed++;
+                        if (recCross != null)
+                        {
+                            SelfTests.Assert(BusinessRules.MoneyEquals(recCross.Sum(n => n.Amount), 100m), "交叉另存：重存后无票金额合计=100"); protoPassed++;
+                            SelfTests.Assert(recCross.All(n => n.Confirmed && File.Exists(n.Path)), "交叉另存：重存后图片可提取、记录均确认"); protoPassed++;
+                        }
                     }
                 }
                 protoNote = $"；导出协议 {protoPassed} 项通过（Excel 环境）";
