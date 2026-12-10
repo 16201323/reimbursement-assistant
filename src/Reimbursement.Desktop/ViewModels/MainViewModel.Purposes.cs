@@ -18,6 +18,8 @@ public sealed partial class MainViewModel
             if (IsCorrecting) { BlockCorrectionSwitch(); return; }
             if (SelectedInvoice != null) _purposeSelections[_activePurpose] = SelectedInvoice.RowId;
             _activePurpose = value;
+            // 切到无票页签时：重置类别筛选为全部（避免有票页签的筛选串台滤光无票行），并恢复无票选中行
+            if (value == InvoicePurposes.NoInvoice) { Category = "全部"; SelectedNoInvoice = NoInvoicePayments.FirstOrDefault(); }
             VisibleInvoices.Refresh();
             // 无票页签不显示发票列表，SelectedInvoice 置空由可见集合为空自然驱动
             SelectedInvoice = VisibleInvoices.Cast<InvoiceRow>().FirstOrDefault(r => r.RowId == _purposeSelections.GetValueOrDefault(value))

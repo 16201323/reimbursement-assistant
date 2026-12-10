@@ -25,7 +25,7 @@ public sealed partial class MainViewModel : ObservableObject
     public int Year { get => _year; set { if (CanChangeMonth && Set(ref _year, value)) { if(!IsDemo)Revalidate(); Refresh(); } } }
     public int Month { get => _month; set { if (CanChangeMonth && Set(ref _month, value)) { if(!IsDemo)Revalidate(); Refresh(); } } }
     private string _category = "全部";
-    public string Category { get => _category; set { if (Set(ref _category, value)) { VisibleInvoices.Refresh(); Notify(nameof(VisibleCountText)); } } }
+    public string Category { get => _category; set { if (Set(ref _category, value)) { VisibleInvoices.Refresh(); VisibleNoInvoicePayments?.Refresh(); Notify(nameof(VisibleCountText)); } } }
     private string _scenario = "处理完成";
     public string Scenario { get => _scenario; set { if (Set(ref _scenario, value)) LoadScenario(value); } }
     private InvoiceRow? _selected;
@@ -100,6 +100,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsDemo = demo; Update = new UpdateViewModel(demo);
         VisibleInvoices = CollectionViewSource.GetDefaultView(Invoices);
         VisibleInvoices.Filter = item => item is InvoiceRow row && IsVisibleRow(row);
+        InitializeNoInvoice();
         NewCommand = new(_ => RequestNew(), _ => !IsBusy && !IsCorrecting);
         ImportCommand = new(p => { if(!IsDemo){ImportRequested?.Invoke(p as string);return;} LoadScenario("处理中"); Notice = "导入演示已启动，没有读取任何实际文件。"; }, _ => CanImport);
         AppendCommand = new(_ => { if(IsDemo)LoadScenario("追加模式");else AppendRequested?.Invoke(); }, _ => !IsBusy && !IsCorrecting);
@@ -110,8 +111,8 @@ public sealed partial class MainViewModel : ObservableObject
         CancelCommand = new(_ => CancelProcessing(), _ => IsBusy && !_cancelling);
         ExportCommand = new(_ => { if(IsDemo)ExportDemo();else ExportRequested?.Invoke(); }, _ => CanExport);
         ExplainCommand = new(p => Notice = $"演示：{p ?? "查看文件"}。未访问实际文件或目录。");
-        ZoomInCommand = new(_ => Zoom += .1, _ => HasInvoice);
-        ZoomOutCommand = new(_ => Zoom -= .1, _ => HasInvoice);
+        ZoomInCommand = new(_ => Zoom += .1, _ => CanPreviewZoom);
+        ZoomOutCommand = new(_ => Zoom -= .1, _ => CanPreviewZoom);
         PreviousPageCommand = new(_ => Page--, _ => HasInvoice && Page > 1);
         NextPageCommand = new(_ => Page++, _ => HasInvoice && Page < SelectedInvoice!.Pages);
         Update.PropertyChanged += (_, _) => { Notify(nameof(CanInstallUpdate)); Notify(nameof(InstallHint)); Notify(nameof(CanNavigateAway)); Notify(nameof(NavigationHint)); };

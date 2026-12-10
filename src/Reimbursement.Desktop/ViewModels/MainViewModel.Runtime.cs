@@ -63,6 +63,7 @@ public sealed partial class MainViewModel
     private void ResetReal()
     {
         _previewOperation?.Cancel();_previewGeneration++;_previewCache.Clear();IsPreviewBusy=false;HistoryValidated=false;_taskDirectory=LocalFiles.NewTaskDirectory();_ownedTaskDirectories.Add(_taskDirectory);_historyFile="";
+        SelectedNoInvoice=null;NoInvoicePayments.Clear();   // 新任务清空无票记录，合计自动归零
         foreach(var row in Invoices)row.PropertyChanged-=RowChanged;
         Invoices.Clear();Issues.Clear();_firstRows.Clear();_firstFiles.Clear();_purposeSelections.Clear();_activePurpose=InvoicePurposes.Monthly;_selected=null;_category="全部";_exported=false;IsAppend=false;IsBusy=false;_year=DateTime.Today.Year;_month=DateTime.Today.Month;
         PreviewImage=null;RuntimeStatus="等待导入发票";Notice="";LastExportPath=null;VisibleInvoices.Refresh();Refresh();
@@ -134,6 +135,8 @@ public sealed partial class MainViewModel
     {
         if(IsBusy||IsCorrecting||paths.Length==0)return;
         try{_=CurrentCompany;}catch(Exception ex){Report(ex);return;}
+        // 无票页签走截图导入：只扫描图片、不做 PDF 识别
+        if(ActivePurpose==InvoicePurposes.NoInvoice){await ImportNoInvoiceAsync(paths);return;}
         var purpose=ActivePurpose;Begin("扫描文件");IsIndeterminate=true;var discovered=new List<DiscoveredFile>();int next=0;
         try
         {
@@ -160,6 +163,47 @@ public sealed partial class MainViewModel
             Revalidate();End("已取消并完成结算；文件发现若未结束，数量未完整统计");
         }
         catch(Exception ex){Report(ex);End("导入未完成，请查看异常详情");}
+    }
+    // 无票截图导入：discover 仅扫描图片（ImagesOnly），不做识别；复制进任务目录，按 Sha256 去重，未确认不计入合计
+    private async Task ImportNoInvoiceAsync(string[] paths)
+    {
+        Begin("扫描付款截图");IsIndeterminate=true;
+        try
+        {
+            var found=await _worker.RunAsync(new("discover",_taskDirectory,Inputs:paths,ImagesOnly:true),_operation!.Token,WorkerProgress);
+            var discovered=found.Files??[];
+            foreach(var error in found.Errors??[])Issues.Add(error with{Message=UserMessage.FromText(error.Message)});
+            if(discovered.Count==0){Notice="未发现可导入的图片（支持 PNG/JPG/JPEG，可来自文件夹或 ZIP/RAR）。";End("未发现截图");return;}
+            var dir=Path.Combine(_taskDirectory,"NoInvoice");Directory.CreateDirectory(dir);
+            int added=0,skipped=0;
+            foreach(var file in discovered)
+            {
+                _operation.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    // 复制到任务目录，原文件保留；同 Sha256 已存在则跳过避免重复行
+                    var ext=Path.GetExtension(file.Path);
+                    var dest=Path.Combine(dir,file.Sha256+ext);
+                    if(!File.Exists(dest))File.Copy(file.Path,dest,true);
+                    if(NoInvoicePayments.Any(r=>string.Equals(r.Sha256,file.Sha256,StringComparison.OrdinalIgnoreCase))){skipped++;continue;}
+                    var row=new NoInvoiceRow
+                    {
+                        Sha256=file.Sha256,StoredPath=dest,Origin=file.Origin,
+                        Date=File.Exists(file.Path)?File.GetLastWriteTime(file.Path):DateTime.Today,
+                        Category="交通票据",Amount=0m,Confirmed=false
+                    };
+                    NoInvoicePayments.Add(row);added++;
+                    if(SelectedNoInvoice==null)SelectedNoInvoice=row;
+                }
+                catch(Exception ex){Issues.Add(new(file.Origin,"截图读取失败："+UserMessage.From(ex),file.Path));LocalFiles.Log("无票截图导入失败",ex);}
+            }
+            Notice=skipped>0
+                ? $"已导入 {added} 张截图，跳过 {skipped} 张重复；请核对金额并点「确认」后才会计入合计与导出。"
+                : $"已导入 {added} 张截图；请核对金额并点「确认」后才会计入合计与导出。";
+            End("截图导入完成");
+        }
+        catch(OperationCanceledException){End("已取消导入");}
+        catch(Exception ex){Report(ex);End("截图导入未完成");}
     }
     private async Task RetryRealAsync(InvoiceRow? row)
     {
@@ -188,6 +232,7 @@ public sealed partial class MainViewModel
         {
             var result=await _worker.RunAsync(new("history",_taskDirectory,File:path),_operation!.Token,WorkerProgress);
             var company=Settings.Companies.FirstOrDefault(c=>result.Invoices!.All(i=>BusinessRules.Validate(i,c,result.Month!)=="可报销"))??throw new InvalidDataException("历史购买方名称及税号未匹配公司配置，或必填字段缺失");
+            SelectedNoInvoice=null;NoInvoicePayments.Clear();   // 先清空，Task 10 再从历史 result.NoInvoicePayments 恢复
             foreach(var row in Invoices)row.PropertyChanged-=RowChanged;Invoices.Clear();_firstRows.Clear();_firstFiles.Clear();Issues.Clear();
             _company=company.Name;_year=int.Parse(result.Month![..4]);_month=int.Parse(result.Month[5..]);IsAppend=true;_historyFile=path;_purposeSelections.Clear();_activePurpose=InvoicePurposes.Monthly;
             foreach(var invoice in result.Invoices!)AddRow(From(invoice,invoice.Path,invoice.Origin,[],historical:true));
@@ -235,6 +280,8 @@ public sealed partial class MainViewModel
     private readonly PreviewImageCache _previewCache = new();
     private async Task LoadPreviewAsync()
     {
+        // 无票页签直接加载磁盘截图原件，不经过 Worker 预览渲染
+        if(IsNoInvoice){await LoadNoInvoicePreviewAsync();return;}
         _previewOperation?.Cancel();_previewOperation?.Dispose();_previewOperation=new();int generation=++_previewGeneration;
         var token=_previewOperation.Token;var row=SelectedInvoice;int page=Page;
         try
@@ -256,6 +303,30 @@ public sealed partial class MainViewModel
         }
         catch(OperationCanceledException){}
         catch(Exception ex){if(generation==_previewGeneration){PreviewMessage="预览失败："+UserMessage.From(ex);LocalFiles.Log("预览失败",ex);}}
+        finally{if(generation==_previewGeneration){IsPreviewBusy=false;Refresh();}}
+    }
+    // 无票截图预览：直接从任务目录加载图片原件（BitmapImage 缓存到内存后 Freeze，避免锁文件）
+    private async Task LoadNoInvoicePreviewAsync()
+    {
+        _previewOperation?.Cancel();_previewOperation?.Dispose();_previewOperation=new();int generation=++_previewGeneration;var token=_previewOperation.Token;
+        try
+        {
+            var row=SelectedNoInvoice;
+            if(row==null||string.IsNullOrEmpty(row.StoredPath)||!File.Exists(row.StoredPath))
+            {PreviewImage=null;PreviewMessage=HasNoInvoice?"选择截图以查看原件":"暂无截图，导入后可预览";Notify(nameof(PreviewImage));return;}
+            var key=PreviewImageCache.Key(row.StoredPath,1);
+            if(_previewCache.TryGet(key,out var cached)){PreviewImage=cached;PreviewMessage="";Notify(nameof(PreviewImage));return;}
+            PreviewImage=null;PreviewMessage="正在加载截图…";IsPreviewBusy=true;Notify(nameof(PreviewImage));Refresh();
+            var image=await Task.Run(()=>
+            {
+                var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.UriSource=new Uri(row.StoredPath);bitmap.EndInit();bitmap.Freeze();return bitmap;
+            },token);
+            if(generation!=_previewGeneration)return;
+            if(PreviewImageCache.Key(row.StoredPath,1)!=key){PreviewMessage="截图已变化，请重新选择。";return;}
+            _previewCache.Put(key,image);PreviewImage=image;Notify(nameof(PreviewImage));PreviewMessage="";
+        }
+        catch(OperationCanceledException){}
+        catch(Exception ex){if(generation==_previewGeneration){PreviewMessage="截图预览失败："+UserMessage.From(ex);LocalFiles.Log("截图预览失败",ex);}}
         finally{if(generation==_previewGeneration){IsPreviewBusy=false;Refresh();}}
     }
     private void OpenFile(InvoiceRow? row,bool folder){try{LocalFiles.Open(row?.OriginalPath,folder);}catch(Exception ex){Report(ex,row?.OriginalPath);}}

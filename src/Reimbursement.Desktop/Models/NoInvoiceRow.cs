@@ -1,0 +1,34 @@
+using Reimbursement.Desktop.Infrastructure;
+
+namespace Reimbursement.Desktop.Models;
+
+/// <summary>
+/// 无票报销（付款截图）行模型。与 InvoiceRow 分离：无票不走 PDF 识别，
+/// 金额/日期/类别均由人工填写并点「确认」后才计入合计与导出（未确认不计入）。
+/// </summary>
+public sealed class NoInvoiceRow : ObservableObject
+{
+    public string RowId { get; init; } = Guid.NewGuid().ToString("N");
+    public string Sha256 { get; init; } = "";        // 截图内容哈希，导出嵌入图片与回读匹配的键
+    public string StoredPath { get; init; } = "";    // 任务目录内的副本路径（导出嵌入用，原文件不删）
+    public string Origin { get; init; } = "";        // 原始来源名（导入时的文件名/压缩包内路径）
+    private DateTime _date;
+    public DateTime Date { get => _date; set { if (Set(ref _date, value)) OnAnyChanged(); } }
+    private string _category = "交通票据";
+    public string Category { get => _category; set { if (Set(ref _category, value)) OnAnyChanged(); } }
+    private decimal _amount;
+    public decimal Amount { get => _amount; set { if (Set(ref _amount, Math.Max(0m, value))) OnAnyChanged(); } }
+    private bool _confirmed;
+    public bool Confirmed { get => _confirmed; set { if (Set(ref _confirmed, value)) OnAnyChanged(); } }
+    public string Note { get; set; } = "";
+    public bool CanEdit => true;                       // 无票记录始终允许人工编辑
+    public string DateText => Date == DateTime.MinValue ? "未填写" : Date.ToString("yyyy-MM-dd");
+    public string AmountText => $"¥{Amount:N2}";
+    public string StatusText => Confirmed ? "已确认" : "待确认";
+    public string ConfirmButtonText => Confirmed ? "取消确认" : "确认";
+    // 状态色：已确认=青绿（计入合计），待确认=黄色警告
+    public string StatusColor => Confirmed ? "#6AD4CE" : "#EDC389";
+    public event Action? Changed;
+    // 任一字段变化都通知 VM 重算无票合计，并刷新自身所有显示属性
+    private void OnAnyChanged() { Changed?.Invoke(); Notify(string.Empty); }
+}
