@@ -35,7 +35,9 @@ public sealed partial class MainViewModel
     public event Action<string,TimeSpan>? ExportCompleted;
     public event Action? ExportStarted;
     public event Action<string>? ExportFailed;
-    public event Action? AppendRequested, ExportRequested, IssuesChanged;
+    public event Action? AppendRequested, IssuesChanged;
+    // ExportRequested 携带导出模式（invoiced/uninvoiced/all），由导出组合按钮的下拉项传入
+    public event Action<string>? ExportRequested;
     public RelayCommand OpenFileCommand { get; private set; } = null!;
     public RelayCommand OpenFolderCommand { get; private set; } = null!;
 
@@ -240,13 +242,17 @@ public sealed partial class MainViewModel
         }
         catch(Exception ex){Report(ex,path);End("历史报销单未载入");}
     }
-    public async Task ExportAsync(string target)
+    public async Task ExportAsync(string target, string mode = "all")
     {
         if(!CanExport)return;
+        // 模式归一化：非法值一律按全部导出，防御命令参数被篡改或快捷键无参调用
+        mode = mode is "invoiced" or "uninvoiced" or "all" ? mode : "all";
         if(!IsAppend && Path.GetFullPath(LocalFiles.Template()).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)){ReportExportFailure(new InvalidOperationException("不能覆盖只读模板，请另存结果"),target);return;}
         if(Invoices.Any(r=>r.OriginalPath!=null&&Path.GetFullPath(r.OriginalPath).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)) || IsAppend&&Path.GetFullPath(_historyFile).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase))
         {ReportExportFailure(new InvalidOperationException("不能覆盖原始发票或历史报销单，请另存为新文件"),target);return;}
         var selected=Invoices.Where(r=>r.IsIncluded).Select(r=>r.Data??throw new InvalidDataException("所选发票数据缺失")).ToList();
+        // 仅已确认无票参与对冲与导出；未确认记录不计入（BuildNoInvoicePayments 已过滤 Confirmed）
+        var noInvoices=BuildNoInvoicePayments();
         var exportWatch=System.Diagnostics.Stopwatch.StartNew();
         Begin("准备导出");string temp=Path.Combine(Path.GetDirectoryName(target)!,"."+Guid.NewGuid().ToString("N")+".xlsx");
         bool published=false;
@@ -255,14 +261,15 @@ public sealed partial class MainViewModel
             ExportStarted?.Invoke();
             var exportDirectory=Path.Combine(_taskDirectory,"Exports",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(exportDirectory);
             var generated=Path.Combine(exportDirectory,"报销单.xlsx");
-            await _worker.RunAsync(new("export",exportDirectory,Source:IsAppend?_historyFile:LocalFiles.Template(),Target:generated,Month:MonthKey,Office:Settings.Office,Invoices:selected,NewWorkbook:!IsAppend,TypographySource:LocalFiles.Template()),_operation!.Token,WorkerProgress);
+            await _worker.RunAsync(new("export",exportDirectory,Source:IsAppend?_historyFile:LocalFiles.Template(),Target:generated,Month:MonthKey,Office:Settings.Office,Invoices:selected,NewWorkbook:!IsAppend,NoInvoicePayments:noInvoices, ExportMode:mode, TypographySource:LocalFiles.Template()),_operation!.Token,WorkerProgress);
             RuntimeStatus="核验完成，正在保存报销单";Refresh();
             await using(var input=new FileStream(generated,FileMode.Open,FileAccess.Read,FileShare.Read,131072,true))
             await using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,true))
             {await input.CopyToAsync(output,_operation.Token);await output.FlushAsync(_operation.Token);}
             _operation.Token.ThrowIfCancellationRequested();
             File.Move(temp,target,true);LastExportPath=target;_exported=true;
-            Notice=$"已导出 {selected.Count} 张，合计 ¥{selected.Sum(i=>i.Amount):N2}，未纳入 {ExcludedCount} 张。";End("导出及原件核验完成",showExistingIssues:false);exportWatch.Stop();published=true;
+            var modeLabel=mode switch{"invoiced"=>"已开票报销单","uninvoiced"=>"未开票报销单",_=>"全部报销单"};
+            Notice=$"已导出{modeLabel}：发票 {selected.Count} 张 ¥{selected.Sum(i=>i.Amount):N2}；无票已确认 {noInvoices.Count} 笔 ¥{noInvoices.Sum(n=>n.Amount):N2}。未纳入 {ExcludedCount} 张。";End("导出及原件核验完成",showExistingIssues:false);exportWatch.Stop();published=true;
         }
         catch(OperationCanceledException){End("已取消导出，原有文件未改动",showExistingIssues:false);}
         catch(Exception ex){ReportExportFailure(ex,target);}

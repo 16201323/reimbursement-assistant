@@ -137,16 +137,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if(Model.HasUnexportedContent&&Views.AppDialog.Show(this,"载入历史报销单将替换当前未导出任务。是否继续？","继续已有报销单",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
         var dialog=new Microsoft.Win32.OpenFileDialog{Filter="Excel 报销单|*.xlsx"};var ok=dialog.ShowDialog(this)==true;ReactivateOwner();if(ok)await Model.ReadHistoryAsync(dialog.FileName);
     }
-    private async void ExportRequested()
+    private async void ExportRequested(string mode)
     {
         if(!Model.CanExport)return;
         if(Model.EmptySideWarning.Length>0 && Views.AppDialog.Show(this,Model.EmptySideWarning+"\n是否确认无须填写并继续导出？","请检查报销内容",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
-        // 导出新版本（追加模式）时在文件名后追加时间戳，避免覆盖既有文件；新建模式保持原名。
-        var baseName=$"报销单_{Model.Year:D4}{Model.Month:D2}";
+        // 按导出模式加后缀区分文件名；新建导出不加时间戳（与现有规则一致），追加模式仍加时间戳避免覆盖。
+        var suffix=mode switch{"invoiced"=>"-已开票报销单","uninvoiced"=>"-未开票报销单",_=>"-报销单"};
+        var baseName=$"报销单_{Model.Year:D4}{Model.Month:D2}{suffix}";
         var fileName=Model.IsAppend?$"{baseName}_{DateTime.Now:yyyyMMddHHmm}.xlsx":$"{baseName}.xlsx";
         var dialog=new Microsoft.Win32.SaveFileDialog{Filter="Excel 报销单|*.xlsx",FileName=fileName,OverwritePrompt=true};
         var ok=dialog.ShowDialog(this)==true;ReactivateOwner();
-        if(ok)await Model.ExportAsync(dialog.FileName);
+        if(ok)await Model.ExportAsync(dialog.FileName,mode);
     }
     private Window? _errorsWindow;
     private void Errors_Click(object sender, RoutedEventArgs e)

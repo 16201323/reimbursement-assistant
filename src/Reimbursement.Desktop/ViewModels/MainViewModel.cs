@@ -65,7 +65,8 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasHistoryPath => IsAppend && !string.IsNullOrEmpty(_historyFile);
     public bool CanNavigateAway => !IsBusy && !IsCorrecting && !IsPreviewBusy && !Update.IsDownloading;
     public string NavigationHint => IsBusy ? "正在处理任务，请等待完成，或取消处理并等待结算后再操作。" : IsPreviewBusy ? "正在加载PDF预览，请稍候。" : Update.IsDownloading ? "正在下载更新，请等待完成或取消下载后再操作。" : HasUnexportedContent ? "当前有未导出的内容，操作前将确认是否放弃。" : "返回启动页重新选择公司、年月或历史报销单。";
-    public bool CanExport => !IsBusy && !IsCorrecting && TotalCount > 0;
+    // 有票已选 或 无票已确认 任一满足即可导出；空状态（两者皆无）禁用导出按钮，防御空导出
+    public bool CanExport => !IsBusy && !IsCorrecting && (TotalCount > 0 || ConfirmedNoInvoiceCount > 0);
     public bool CanImport => !IsBusy && !IsCorrecting;
     public bool CanRemove => !IsBusy && !IsCorrecting && SelectedInvoice is { IsHistorical: false };
     public bool HasUnexportedContent => !_exported && !IsEmpty;
@@ -109,7 +110,8 @@ public sealed partial class MainViewModel : ObservableObject
         RemoveCommand = new(p => { var row=p as InvoiceRow??SelectedInvoice; if(row!=null)RemoveConfirmationRequested?.Invoke(row); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow??SelectedInvoice) is { IsHistorical:false } row && Invoices.Contains(row));
         RetryCommand = new(p => { if(IsDemo)RetryInvoice(p as InvoiceRow ?? SelectedInvoice);else _=RetryRealAsync(p as InvoiceRow ?? SelectedInvoice); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow ?? SelectedInvoice) is { CanRetry: true });
         CancelCommand = new(_ => CancelProcessing(), _ => IsBusy && !_cancelling);
-        ExportCommand = new(_ => { if(IsDemo)ExportDemo();else ExportRequested?.Invoke(); }, _ => CanExport);
+        // 主按钮无参默认导出全部；下拉项通过 CommandParameter 传入 invoiced/uninvoiced/all
+        ExportCommand = new(p => { var mode=p as string ?? "all"; if(IsDemo)ExportDemo();else ExportRequested?.Invoke(mode); }, _ => CanExport);
         ExplainCommand = new(p => Notice = $"演示：{p ?? "查看文件"}。未访问实际文件或目录。");
         ZoomInCommand = new(_ => Zoom += .1, _ => CanPreviewZoom);
         ZoomOutCommand = new(_ => Zoom -= .1, _ => CanPreviewZoom);
