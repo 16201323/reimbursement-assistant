@@ -141,6 +141,47 @@ internal static class EngineChecks
                 SelfTests.Assert(cOk.GetValueOrDefault("E" + (tr + 2)) == "应付款", "导出非超额：E(tr+2)=应付款"); protoPassed++;
                 SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cOk, "F" + (tr + 2)), 270m), "导出非超额：应付款 F=月度 220+替票 50=270"); protoPassed++;
                 SelfTests.Assert(cOk.GetValueOrDefault("E" + (tr + 3)) != "未开票金额" && cOk.GetValueOrDefault("E" + (tr + 3)) != "新开票可付金额", "导出非超额：无超额说明行"); protoPassed++;
+                // 场景3 未开票导出：ExportMode=uninvoiced，无票已确认 2 条 + 替票 100，回读未开票 sheet 校验数据/尾部/JSON/OLE
+                string protoPreview = @"D:\Work\诚纬公司\诚纬公司报销单整理助手\CSharp全流程验证\预览资源";
+                string nImg1 = Path.Combine(protoPreview, "1D2915D218426E5EC676E2356B5AA7E18A6D699C67ADFEBEE55342BB7C906FDA.png");
+                string nImg2 = Path.Combine(protoPreview, "3305AFBFC9A81A30305FBA58C454B1303DCA2A4D5F7B56879AC624989374435F.png");
+                if (File.Exists(nImg1) && File.Exists(nImg2))
+                {
+                    var noList = new List<NoInvoicePayment> {
+                        new(nImg1, "NIMG1", "2025-07-12", "交通票据", 60m, true),
+                        new(nImg2, "NIMG2", "2025-07-13", "其他费用", 40m, true),
+                    };
+                    var sub100 = subOver with { Sha256 = "HASH_B3", Number = "SUB100", Amount = 100m };
+                    var targetNo = Path.Combine(request.WorkDirectory, "proto-uninvoiced.xlsx");
+                    Office.Export(new OfficeJob("excel", protoTpl, targetNo, "2025-07", new() { monthlyA, sub100 }, new() { "25329116804002796156", "SUB100" }, assetsA, true, Patch: false, NoInvoices: noList, ExportMode: "uninvoiced"));
+                    var pNo = WorkbookPackage.Read(targetNo);
+                    // SheetPart 找不到时抛异常而非返回 null，用 try 兜底：空 sheet 走断言失败而非崩溃（防御性设计）
+                    string? sheetNo = null; try { sheetNo = WorkbookPackage.SheetPart(pNo, "未开票"); } catch { }
+                    SelfTests.Assert(sheetNo is not null, "未开票：导出后 sheet 存在"); protoPassed++;
+                    if (sheetNo is not null)
+                    {
+                        var cNo = WorkbookPackage.Cells(pNo, sheetNo);
+                        // 列映射：B住宿费 C车辆费 D交通票据 E其他费用；日期 day→行 day+1
+                        SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "D13"), 60m), "未开票：7-12 交通票据写入 D13=60"); protoPassed++;
+                        SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "E14"), 40m), "未开票：7-13 其他费用写入 E14=40"); protoPassed++;
+                        SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + tr), 100m), "未开票：总计 F=无票合计 100"); protoPassed++;
+                        SelfTests.Assert(cNo.GetValueOrDefault("E" + (tr + 1)) == "新开票", "未开票：E(tr+1)=新开票"); protoPassed++;
+                        SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + (tr + 1)), 100m), "未开票：新开票 F=有效替票 100"); protoPassed++;
+                        SelfTests.Assert(cNo.GetValueOrDefault("E" + (tr + 2)) == "应付款", "未开票：E(tr+2)=应付款"); protoPassed++;
+                        SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + (tr + 2)), 0m), "未开票：应付款 F=无票应付 0"); protoPassed++;
+                        // CW_NOPAY: JSON 元数据：找到前缀单元格拼接去前缀，解析记录数与金额
+                        var nopayRaw = string.Concat(cNo.Where(kv => kv.Value.StartsWith("CW_NOPAY:")).OrderBy(kv => kv.Key).Select(kv => kv.Value["CW_NOPAY:".Length..]));
+                        SelfTests.Assert(nopayRaw.Length > 0, "未开票：存在 CW_NOPAY: 前缀单元格"); protoPassed++;
+                        var nopayParsed = System.Text.Json.JsonSerializer.Deserialize<List<NoInvoicePayment>>(nopayRaw) ?? new();
+                        SelfTests.Assert(nopayParsed.Count == 2, "未开票：JSON 解析记录数=2"); protoPassed++;
+                        SelfTests.Assert(BusinessRules.MoneyEquals(nopayParsed.Sum(n => n.Amount), 100m), "未开票：JSON 金额合计=100"); protoPassed++;
+                        SelfTests.Assert(nopayParsed.All(n => n.Confirmed), "未开票：JSON 记录均为已确认"); protoPassed++;
+                        // OLE 嵌入对象数 = 无票记录数（按 shapeId 去重，兼容 AlternateContent）
+                        var xNo = WorkbookPackage.Xml(pNo[sheetNo]);
+                        int oleCount = xNo.Descendants(WorkbookPackage.M + "oleObject").Select(o => (string?)o.Attribute("shapeId") ?? o.Attribute(WorkbookPackage.R + "id")!.Value).Distinct().Count();
+                        SelfTests.Assert(oleCount == 2, $"未开票：OLE 嵌入对象数=2（实际 {oleCount}）"); protoPassed++;
+                    }
+                }
                 protoNote = $"；导出协议 {protoPassed} 项通过（Excel 环境）";
             }
         }

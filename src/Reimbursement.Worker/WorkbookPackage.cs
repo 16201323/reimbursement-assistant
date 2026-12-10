@@ -25,6 +25,12 @@ internal static class WorkbookPackage
         var target=Xml(p["xl/_rels/workbook.xml.rels"]).Root!.Elements().Single(x=>(string?)x.Attribute("Id")==id).Attribute("Target")!.Value;
         return Resolve("xl/workbook.xml",target);
     }
+    // 防御性获取 sheet 部件名：sheet 不存在时返回 null（SheetPart 内部用 Single 会抛异常）。
+    // 导出未开票模式时目标文件不含「已开票」页，后处理步骤须据此跳过，避免崩溃。
+    public static string? TrySheetPart(Dictionary<string,byte[]> p,string name)
+    {
+        try{return SheetPart(p,name);}catch{return null;}
+    }
     static string Resolve(string part,string target)=>new Uri(new Uri("https://xlsx.local/"+part),target).AbsolutePath.TrimStart('/');
     public static string RelPart(string sheet)=>Path.GetDirectoryName(sheet)!.Replace('\\','/')+"/_rels/"+Path.GetFileName(sheet)+".rels";
     public static Dictionary<string,string> Cells(Dictionary<string,byte[]> p,string sheet)
@@ -69,7 +75,7 @@ internal static class WorkbookPackage
     public static void PatchPreviews(string file,List<(Invoice Invoice,float Width,float Height)> objects,string assets)
     {
         if(objects.Count==0)return;
-        var p=Read(file);var sheet=SheetPart(p,"已开票");var xml=Xml(p[sheet]);
+        var p=Read(file);var sheet=TrySheetPart(p,"已开票");if(sheet==null)return;var xml=Xml(p[sheet]);
         var rels=Xml(p[RelPart(sheet)]).Root!.Elements().ToDictionary(x=>x.Attribute("Id")!.Value,x=>x.Attribute("Target")!.Value);
         var props=xml.Descendants(M+"oleObject").Elements(M+"objectPr").ToArray();
         if(props.Length!=objects.Count)throw new InvalidDataException("OLE 显示缓存数量与对象数不一致");
@@ -98,7 +104,9 @@ internal static class WorkbookPackage
     public static void RestoreTypography(string source,string target,bool preserveNotes=false)
     {
         var before=Read(source);var after=Read(target);
-        var sourceSheet=SheetPart(before,"已开票");var targetSheet=SheetPart(after,"已开票");
+        var sourceSheet=TrySheetPart(before,"已开票");var targetSheet=TrySheetPart(after,"已开票");
+        // 防御性：未开票导出模式无「已开票」页，直接跳过字体还原，不阻断导出。
+        if(sourceSheet==null||targetSheet==null)return;
         var original=Xml(before[sourceSheet]);var saved=Xml(after[targetSheet]);
         var sourceValues=Cells(before,sourceSheet);var targetValues=Cells(after,targetSheet);
         int Total(Dictionary<string,string> values)=>int.Parse(values.Single(x=>x.Value=="总计"&&System.Text.RegularExpressions.Regex.IsMatch(x.Key,@"^A\d+$")).Key[1..]);
@@ -155,7 +163,7 @@ internal static class WorkbookPackage
 
     public static void FreezeHeader(string target)
     {
-        var package=Read(target);var part=SheetPart(package,"已开票");var xml=Xml(package[part]);
+        var package=Read(target);var part=TrySheetPart(package,"已开票");if(part==null)return;var xml=Xml(package[part]);
         var views=xml.Root!.Element(M+"sheetViews");
         if(views==null){views=new XElement(M+"sheetViews",new XElement(M+"sheetView",new XAttribute("workbookViewId",0)));var dimension=xml.Root.Element(M+"dimension");if(dimension!=null)dimension.AddAfterSelf(views);else xml.Root.AddFirst(views);}
         foreach(var view in views.Elements(M+"sheetView"))
@@ -212,15 +220,21 @@ internal static class WorkbookPackage
         foreach(var item in targetStrings.Root!.Elements())
         {var list=sourceStrings.Root!.Elements().ToList();int index=list.FindIndex(x=>XNode.DeepEquals(x,item));if(index<0){index=list.Count;sourceStrings.Root.Add(new XElement(item));}stringMap.Add(index);}
         sourceStrings.Root!.SetAttributeValue("uniqueCount",sourceStrings.Root.Elements().Count());sourceStrings.Root.SetAttributeValue("count",sourceStrings.Root.Elements().Count());
-        var activePart=SheetPart(saved,"已开票");var active=Xml(saved[activePart]);
-        foreach(var element in active.Descendants())
-        {
-            if(element.Attribute("s")!=null)element.SetAttributeValue("s",styles[int.Parse(element.Attribute("s")!.Value)]);
-            if(element.Name==M+"col"&&element.Attribute("style")!=null)element.SetAttributeValue("style",styles[int.Parse(element.Attribute("style")!.Value)]);
-            if(element.Name==M+"c"&&(string?)element.Attribute("t")=="s")element.Element(M+"v")!.Value=stringMap[int.Parse(element.Element(M+"v")!.Value)].ToString();
-        }
         void Put(string name,XDocument xml){using var ms=new MemoryStream();xml.Save(ms);saved[name]=ms.ToArray();}
-        Put("xl/styles.xml",before);Put("xl/sharedStrings.xml",sourceStrings);Put(activePart,active);
+        Put("xl/styles.xml",before);Put("xl/sharedStrings.xml",sourceStrings);
+        // 防御性：未开票导出模式目标无「已开票」页，跳过已开票样式重映射，不阻断导出。
+        var activePart=TrySheetPart(saved,"已开票");
+        if(activePart!=null)
+        {
+            var active=Xml(saved[activePart]);
+            foreach(var element in active.Descendants())
+            {
+                if(element.Attribute("s")!=null)element.SetAttributeValue("s",styles[int.Parse(element.Attribute("s")!.Value)]);
+                if(element.Name==M+"col"&&element.Attribute("style")!=null)element.SetAttributeValue("style",styles[int.Parse(element.Attribute("style")!.Value)]);
+                if(element.Name==M+"c"&&(string?)element.Attribute("t")=="s")element.Element(M+"v")!.Value=stringMap[int.Parse(element.Element(M+"v")!.Value)].ToString();
+            }
+            Put(activePart,active);
+        }
         if(retainOtherSheet)
         {
         var sourcePart=SheetPart(original,"未开票");var targetPart=SheetPart(saved,"未开票");saved[targetPart]=original[sourcePart];

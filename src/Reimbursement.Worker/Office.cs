@@ -25,139 +25,163 @@ internal static class Office
             long officeStarted=0;try{if(officePid!=0)using(var process=Process.GetProcessById((int)officePid))officeStarted=process.StartTime.ToUniversalTime().Ticks;}catch(ArgumentException){}
             Console.WriteLine(JsonSerializer.Serialize(new{type="office",pid=officePid,started=officeStarted,owned=officePid!=0&&!existingPids.Contains((int)officePid)}));
             if(officePid!=0&&!existingPids.Contains((int)officePid))Program.OwnedOffice[(int)officePid]=officeStarted;
-            book=app.Workbooks.Open(Path.GetFullPath(job.Source),0,true);dynamic s=book.Worksheets["已开票"];
-            if(!job.SaveOnly)for(int i=(int)book.Sheets.Count;i>=1;i--)if(Convert.ToString(book.Sheets[i].Name)!="已开票")book.Sheets[i].Delete();
-            if(job.SaveOnly)
+            book=app.Workbooks.Open(Path.GetFullPath(job.Source),0,true);
+            // 按导出模式获取将要写入的 sheet 引用：invoiced 写已开票、uninvoiced 写未开票、all 两个都写
+            dynamic? s = job.ExportMode!="uninvoiced" ? book.Worksheets["已开票"] : null;
+            dynamic? sNo = job.ExportMode!="invoiced" ? book.Worksheets["未开票"] : null;
+            if(!job.SaveOnly)
             {
-                int objectCount=s.OLEObjects().Count;book.SaveAs(Path.GetFullPath(job.Target),51);book.Close(false);book=null;
-                WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target,retainOtherSheet:job.SaveOnly);
-                return new{job.Kind,job.Target,count=objectCount,saveOnly=true,totalSeconds=watch.Elapsed.TotalSeconds};
-            }
-            if(!Convert.ToString(s.Cells[1,1].Value2)!.Contains("时间")||!Convert.ToString(s.Cells[1,2].Value2)!.Contains("住宿"))
-                throw new InvalidDataException("已开票表头不符合正式模板");
-            var month=DateTime.ParseExact(job.Month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture);int days=DateTime.DaysInMonth(month.Year,month.Month);
-            int previousDays=0;for(int row=2;row<40;row++){if(Convert.ToString(s.Cells[row,1].Value2)=="总计")break;previousDays++;}
-            if(previousDays is <28 or >31)throw new InvalidDataException("历史日期区或总计无法确定");
-            if(!job.NewWorkbook)
-            {
-                string rawDate = Convert.ToString(s.Cells[2,1].Value2, CultureInfo.InvariantCulture)!;
-                var history=rawDate.Length==8 && DateTime.TryParseExact(rawDate,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsedDate) ? parsedDate : DateTime.FromOADate(Convert.ToDouble(s.Cells[2,1].Value2));
-                if(history.Year!=month.Year||history.Month!=month.Month)throw new InvalidDataException("历史月份与追加月份不符");
-            }
-            if(days>previousDays)s.Rows[$"{previousDays+2}:{days+1}"].Insert();
-            if(days<previousDays)s.Rows[$"{days+2}:{previousDays+1}"].Delete();
-            for(int day=1;day<=days;day++){s.Cells[day+1,1].Value2=month.AddDays(day-1).ToOADate();s.Cells[day+1,1].NumberFormat="yyyymmdd";}
-            s.Cells[days+2,1].Value2="总计";
-            // 无票对冲：无票仅计已确认记录；替票超额（替票>无票且存在无票）时透明展示作废，应付款用有效替票额
-            decimal noInvoiceTotal = job.NoInvoices?.Where(n => n.Confirmed).Sum(n => n.Amount) ?? 0m;
-            decimal substituteTotal = substitutes.Sum(i => i.Amount);
-            bool overSubstitute = noInvoiceTotal > 0m && substituteTotal > noInvoiceTotal;
-            // 先清空尾部区域旧内容（追加场景可能残留上一次的超额行/旧应发），再写入
-            s.Range[$"A{days+3}:F{days+6}"].Interior.Pattern = -4142;
-            s.Range[$"E{days+3}:F{days+6}"].ClearContents();
-            // Row days+3 新开票：始终写原始上传替票合计
-            s.Cells[days+3, 5].Value2 = "新开票";
-            s.Cells[days+3, 6].Value2 = (double)decimal.Round(substituteTotal, 2, MidpointRounding.AwayFromZero);
-            if (overSubstitute)
-            {
-                // 超额布局：未开票金额(days+4) + 新开票可付金额(days+5=有效替票) + 应付款(days+6=月度+有效替票)
-                s.Cells[days+4, 5].Value2 = "未开票金额";
-                s.Cells[days+4, 6].Value2 = (double)decimal.Round(noInvoiceTotal, 2, MidpointRounding.AwayFromZero);
-                s.Cells[days+5, 5].Value2 = "新开票可付金额";
-                s.Cells[days+5, 6].Value2 = (double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
-                s.Cells[days+6, 5].Value2 = "应付款";
-                s.Cells[days+6, 6].Value2 = (double)decimal.Round(monthly.Sum(i => i.Amount) + AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
-                s.Range[$"F{days+3}:F{days+6}"].NumberFormat = "0.00";
-                s.Rows[days+3].RowHeight = 80; s.Rows[days+4].RowHeight = 40; s.Rows[days+5].RowHeight = 40; s.Rows[days+6].RowHeight = 40;
+                // 按导出模式保留 sheet：invoiced 只留已开票、uninvoiced 只留未开票、all 两个都留
+                string? keepOnly = job.ExportMode switch { "invoiced"=>"已开票", "uninvoiced"=>"未开票", _=>null };
+                for(int i=(int)book.Sheets.Count;i>=1;i--)
+                    if(keepOnly!=null && Convert.ToString(book.Sheets[i].Name)!=keepOnly) book.Sheets[i].Delete();
             }
             else
             {
-                // 非超额（无无票或替票≤无票）：替票全部有效，保持两行布局；文案由原"应发"统一为"应付款"，公式不变（回归保护金额行为）
-                s.Cells[days+4, 5].Value2 = "应付款";
-                s.Cells[days+4, 6].Formula = $"=SUM(F{days+2}:F{days+3})";
-                s.Range[$"F{days+3}:F{days+4}"].NumberFormat = "0.00";
-                s.Rows[days+3].RowHeight = 80; s.Rows[days+4].RowHeight = 40;
+                // SaveOnly：保持原有行为——只保留已开票，未开票由 PreserveUntouchedSheet 从源恢复
+                for(int i=(int)book.Sheets.Count;i>=1;i--)if(Convert.ToString(book.Sheets[i].Name)!="已开票")book.Sheets[i].Delete();
             }
-            var starts=new int[4];var sizes=new int[4];var headers=new string[4];int next=7;
-            for(int i=0;i<4;i++)
+            if(job.SaveOnly)
             {
-                starts[i]=next;sizes[i]=(int)s.Cells[1,next].MergeArea.Columns.Count;headers[i]=Convert.ToString(s.Cells[1,next].Value2)??"";
-                next+=sizes[i];
+                int objectCount=s!.OLEObjects().Count;book.SaveAs(Path.GetFullPath(job.Target),51);book.Close(false);book=null;
+                WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target,retainOtherSheet:job.SaveOnly);
+                return new{job.Kind,job.Target,count=objectCount,saveOnly=true,totalSeconds=watch.Elapsed.TotalSeconds};
             }
-            int noteColumn=next;if(!Convert.ToString(s.Cells[1,noteColumn].Value2)!.Contains("备注"))throw new InvalidDataException("备注表头未找到");
-            if(job.SetTestNote){s.Cells[2,noteColumn].Value2="技术验证备注：首日保留";s.Cells[2,noteColumn].Font.Bold=true;s.Cells[days+2,noteColumn].Value2="技术验证备注：总计保留";}
-            var noteBefore=new List<(int Row,string Value,string Bold)>();
-            for(int row=2;row<=days+6;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",Convert.ToString(s.Cells[row,noteColumn].Font.Bold)??""));
-            for(int i=0;i<4;i++)s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]].UnMerge();
-            int addedColumns=0;
-            for(int i=0;i<4;i++)
+            // 公共计算：已开票/未开票写入共用的月份天数与对冲金额（无票仅计已确认记录）
+            var month=DateTime.ParseExact(job.Month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture);int days=DateTime.DaysInMonth(month.Year,month.Month);
+            decimal noInvoiceTotal = job.NoInvoices?.Where(n => n.Confirmed).Sum(n => n.Amount) ?? 0m;
+            decimal substituteTotal = substitutes.Sum(i => i.Amount);
+            bool overSubstitute = noInvoiceTotal > 0m && substituteTotal > noInvoiceTotal;
+            // 外层变量：已开票写入块内赋值，return 语句与未开票块共用；uninvoiced 模式保持默认值
+            decimal total = 0m;var presentations=new List<(Invoice,float,float)>();int addedColumns=0,noteColumn=0;
+            if(s!=null)
             {
-                int needed=monthly.Where(x=>x.Category==Categories[i]).GroupBy(x=>x.Date).Select(x=>x.Count()).DefaultIfEmpty(0).Max();
-                if(i==3)needed=Math.Max(needed,substitutes.Length-(sizes[0]+sizes[1]+sizes[2]));
-                if(needed>sizes[i])
+                if(!Convert.ToString(s.Cells[1,1].Value2)!.Contains("时间")||!Convert.ToString(s.Cells[1,2].Value2)!.Contains("住宿"))
+                    throw new InvalidDataException("已开票表头不符合正式模板");
+                int previousDays=0;for(int row=2;row<40;row++){if(Convert.ToString(s.Cells[row,1].Value2)=="总计")break;previousDays++;}
+                if(previousDays is <28 or >31)throw new InvalidDataException("历史日期区或总计无法确定");
+                if(!job.NewWorkbook)
                 {
-                    int delta=needed-sizes[i],at=starts[i]+sizes[i];
-                    for(int n=0;n<delta;n++)s.Columns[at].Insert();
-                    sizes[i]+=delta;addedColumns+=delta;for(int j=i+1;j<4;j++)starts[j]+=delta;noteColumn+=delta;
+                    string rawDate = Convert.ToString(s.Cells[2,1].Value2, CultureInfo.InvariantCulture)!;
+                    var history=rawDate.Length==8 && DateTime.TryParseExact(rawDate,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsedDate) ? parsedDate : DateTime.FromOADate(Convert.ToDouble(s.Cells[2,1].Value2));
+                    if(history.Year!=month.Year||history.Month!=month.Month)throw new InvalidDataException("历史月份与追加月份不符");
                 }
+                if(days>previousDays)s.Rows[$"{previousDays+2}:{days+1}"].Insert();
+                if(days<previousDays)s.Rows[$"{days+2}:{previousDays+1}"].Delete();
+                for(int day=1;day<=days;day++){s.Cells[day+1,1].Value2=month.AddDays(day-1).ToOADate();s.Cells[day+1,1].NumberFormat="yyyymmdd";}
+                s.Cells[days+2,1].Value2="总计";
+                // 先清空尾部区域旧内容（追加场景可能残留上一次的超额行/旧应发），再写入
+                s.Range[$"A{days+3}:F{days+6}"].Interior.Pattern = -4142;
+                s.Range[$"E{days+3}:F{days+6}"].ClearContents();
+                // Row days+3 新开票：始终写原始上传替票合计
+                s.Cells[days+3, 5].Value2 = "新开票";
+                s.Cells[days+3, 6].Value2 = (double)decimal.Round(substituteTotal, 2, MidpointRounding.AwayFromZero);
+                if (overSubstitute)
+                {
+                    // 超额布局：未开票金额(days+4) + 新开票可付金额(days+5=有效替票) + 应付款(days+6=月度+有效替票)
+                    s.Cells[days+4, 5].Value2 = "未开票金额";
+                    s.Cells[days+4, 6].Value2 = (double)decimal.Round(noInvoiceTotal, 2, MidpointRounding.AwayFromZero);
+                    s.Cells[days+5, 5].Value2 = "新开票可付金额";
+                    s.Cells[days+5, 6].Value2 = (double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
+                    s.Cells[days+6, 5].Value2 = "应付款";
+                    s.Cells[days+6, 6].Value2 = (double)decimal.Round(monthly.Sum(i => i.Amount) + AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
+                    s.Range[$"F{days+3}:F{days+6}"].NumberFormat = "0.00";
+                    s.Rows[days+3].RowHeight = 80; s.Rows[days+4].RowHeight = 40; s.Rows[days+5].RowHeight = 40; s.Rows[days+6].RowHeight = 40;
+                }
+                else
+                {
+                    // 非超额（无无票或替票≤无票）：替票全部有效，保持两行布局；文案由原"应发"统一为"应付款"，公式不变（回归保护金额行为）
+                    s.Cells[days+4, 5].Value2 = "应付款";
+                    s.Cells[days+4, 6].Formula = $"=SUM(F{days+2}:F{days+3})";
+                    s.Range[$"F{days+3}:F{days+4}"].NumberFormat = "0.00";
+                    s.Rows[days+3].RowHeight = 80; s.Rows[days+4].RowHeight = 40;
+                }
+                var starts=new int[4];var sizes=new int[4];var headers=new string[4];int next=7;
+                for(int i=0;i<4;i++)
+                {
+                    starts[i]=next;sizes[i]=(int)s.Cells[1,next].MergeArea.Columns.Count;headers[i]=Convert.ToString(s.Cells[1,next].Value2)??"";
+                    next+=sizes[i];
+                }
+                noteColumn=next;if(!Convert.ToString(s.Cells[1,noteColumn].Value2)!.Contains("备注"))throw new InvalidDataException("备注表头未找到");
+                if(job.SetTestNote){s.Cells[2,noteColumn].Value2="技术验证备注：首日保留";s.Cells[2,noteColumn].Font.Bold=true;s.Cells[days+2,noteColumn].Value2="技术验证备注：总计保留";}
+                var noteBefore=new List<(int Row,string Value,string Bold)>();
+                for(int row=2;row<=days+6;row++)noteBefore.Add((row,Convert.ToString(s.Cells[row,noteColumn].Formula)??"",Convert.ToString(s.Cells[row,noteColumn].Font.Bold)??""));
+                for(int i=0;i<4;i++)s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]].UnMerge();
+                addedColumns=0;
+                for(int i=0;i<4;i++)
+                {
+                    int needed=monthly.Where(x=>x.Category==Categories[i]).GroupBy(x=>x.Date).Select(x=>x.Count()).DefaultIfEmpty(0).Max();
+                    if(i==3)needed=Math.Max(needed,substitutes.Length-(sizes[0]+sizes[1]+sizes[2]));
+                    if(needed>sizes[i])
+                    {
+                        int delta=needed-sizes[i],at=starts[i]+sizes[i];
+                        for(int n=0;n<delta;n++)s.Columns[at].Insert();
+                        sizes[i]+=delta;addedColumns+=delta;for(int j=i+1;j<4;j++)starts[j]+=delta;noteColumn+=delta;
+                    }
+                }
+                for(int i=0;i<4;i++)
+                {
+                    dynamic area=s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]];area.Merge();s.Cells[1,starts[i]].Value2=headers[i];
+                }
+                foreach(var note in noteBefore)
+                    if((Convert.ToString(s.Cells[note.Row,noteColumn].Formula)??"")!=note.Value||(Convert.ToString(s.Cells[note.Row,noteColumn].Font.Bold)??"")!=note.Bold)
+                        throw new InvalidDataException("扩列后备注内容/公式/粗体变化");
+                s.Range[s.Cells[days+3,7],s.Cells[days+3,noteColumn-1]].UnMerge();
+                s.Range[s.Cells[days+3,7],s.Cells[days+3,noteColumn-1]].ClearContents();
+                s.Cells[days+3,noteColumn].WrapText=true;
+                s.Range[$"B2:E{days+1}"].ClearContents();
+                foreach(var group in monthly.GroupBy(x=>(x.Date,x.Category)))
+                {
+                    var date=DateTime.ParseExact(group.Key.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
+                    if(date.Year!=month.Year||date.Month!=month.Month)throw new InvalidDataException("非本月发票不可导出");
+                    int col=Array.IndexOf(Categories,group.Key.Category)+2;if(col<2)throw new InvalidDataException("未知类别");
+                    // 金融口径写入边界：COM Value2 只接受 double，先按分四舍五入（AwayFromZero）再转换，
+                    // 避免 decimal→double 的尾差进入单元格，保证每日分类金额与票面合计精确到分一致
+                    s.Cells[date.Day+1,col].Value2=(double)decimal.Round(group.Sum(x=>x.Amount),2,MidpointRounding.AwayFromZero);
+                }
+                for(int row=2;row<=days+1;row++){s.Cells[row,6].Formula=$"=SUM(B{row}:E{row})";s.Rows[row].RowHeight=80;s.Cells[row,noteColumn].WrapText=true;}
+                for(int col=2;col<=6;col++){var letter=WorkbookPackage.Column(col);s.Cells[days+2,col].Formula=$"=SUM({letter}2:{letter}{days+1})";}
+                s.Range[$"B2:F{days+2}"].NumberFormat="0.00";
+                // 在新文件里重建已开票附件，允许接收没有本程序对象名称的合法历史表；原文件只读。
+                dynamic priorObjects = s.OLEObjects();
+                for (int i=(int)priorObjects.Count;i>=1;i--) priorObjects.Item(i).Delete();
+                foreach(var invoice in job.All)
+                {
+                    dynamic objects=s.OLEObjects();dynamic cell=s.Cells[InvoiceLayout.Row(invoice,days),invoice.Purpose==InvoicePurposes.Substitute?7:starts[Array.IndexOf(Categories,invoice.Category)]];
+                    dynamic obj=objects.Add(Type.Missing,invoice.Path,false,true,Type.Missing,Type.Missing,"PDF "+invoice.Identity,(double)cell.Left,(double)cell.Top,85d,41d);
+                    obj.Name="PDF_"+invoice.Identity;
+                }
+                dynamic allObjects=s.OLEObjects();if((int)allObjects.Count!=job.All.Count)throw new InvalidDataException("附件数量不一致");
+                // Map by persistent object name, not list position, after column insertion and app reopening.
+                for(int i=1;i<=(int)allObjects.Count;i++)
+                {
+                    dynamic obj=allObjects.Item(i);string name=obj.Name;
+                    var invoice=job.All.Single(x=>name=="PDF_"+x.Identity);int groupIndex=Array.IndexOf(Categories,invoice.Category);
+                    var siblings=invoice.Purpose==InvoicePurposes.Substitute?substitutes:monthly.Where(x=>x.Date==invoice.Date&&x.Category==invoice.Category).OrderBy(x=>x.Identity,StringComparer.Ordinal).ToArray();
+                    int offset=Array.FindIndex(siblings,x=>x.Identity==invoice.Identity);dynamic cell=s.Cells[InvoiceLayout.Row(invoice,days),(invoice.Purpose==InvoicePurposes.Substitute?7:starts[groupIndex])+offset];
+                    obj.ShapeRange.LockAspectRatio=0;
+                    obj.Width=Math.Max(10,Math.Min(110,(double)cell.Width-8));obj.Height=52;
+                    obj.Left=(double)cell.Left+((double)cell.Width-(double)obj.Width)/2;
+                    obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;obj.Placement=2;// xlMoveAndSize：对象随单元格移动并调整大小，用户拉宽/拉高单元格时预览图自适应
+                    double dx=(double)obj.Left+(double)obj.Width/2-((double)cell.Left+(double)cell.Width/2),dy=(double)obj.Top+(double)obj.Height/2-((double)cell.Top+(double)cell.Height/2);
+                    if(Math.Abs(dx)>.6||Math.Abs(dy)>.6)throw new InvalidDataException($"附件中心误差过大 {dx},{dy}");
+                    presentations.Add((invoice,(float)(double)obj.Width,(float)(double)obj.Height));snapshots.Add(new{invoice.Identity,dx,dy,row=InvoiceLayout.Row(invoice,days),col=(invoice.Purpose==InvoicePurposes.Substitute?7:starts[groupIndex])+offset});
+                }
+                app.Calculate();total=Convert.ToDecimal(s.Cells[days+2,6].Value2);
+                // 总计勾稽改用金融口径分级判等：双方按分舍入后精确比较，消除 Excel SUM 的浮点尾差；相差一分及以上仍拒绝
+                if(!BusinessRules.MoneyEquals(total,monthly.Sum(x=>x.Amount)))throw new InvalidDataException("原件金额与月度汇总不一致");
+                s.Activate();app.ActiveWindow.FreezePanes=false;app.ActiveWindow.SplitColumn=0;app.ActiveWindow.SplitRow=1;app.ActiveWindow.FreezePanes=true;app.ActiveWindow.ScrollRow=1;app.ActiveWindow.Zoom=65;s.Range["A1"].Select();
             }
-            for(int i=0;i<4;i++)
+            if(sNo!=null)
             {
-                dynamic area=s.Range[s.Cells[1,starts[i]],s.Cells[1,starts[i]+sizes[i]-1]];area.Merge();s.Cells[1,starts[i]].Value2=headers[i];
+                WriteNoInvoiceSheet(sNo,job,month,days,noInvoiceTotal,substituteTotal,snapshots);
+                if(s==null)total=noInvoiceTotal; // 仅导出未开票时，返回的 total 反映未开票总计
             }
-            foreach(var note in noteBefore)
-                if((Convert.ToString(s.Cells[note.Row,noteColumn].Formula)??"")!=note.Value||(Convert.ToString(s.Cells[note.Row,noteColumn].Font.Bold)??"")!=note.Bold)
-                    throw new InvalidDataException("扩列后备注内容/公式/粗体变化");
-            s.Range[s.Cells[days+3,7],s.Cells[days+3,noteColumn-1]].UnMerge();
-            s.Range[s.Cells[days+3,7],s.Cells[days+3,noteColumn-1]].ClearContents();
-            s.Cells[days+3,noteColumn].WrapText=true;
-            s.Range[$"B2:E{days+1}"].ClearContents();
-            foreach(var group in monthly.GroupBy(x=>(x.Date,x.Category)))
-            {
-                var date=DateTime.ParseExact(group.Key.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
-                if(date.Year!=month.Year||date.Month!=month.Month)throw new InvalidDataException("非本月发票不可导出");
-                int col=Array.IndexOf(Categories,group.Key.Category)+2;if(col<2)throw new InvalidDataException("未知类别");
-                // 金融口径写入边界：COM Value2 只接受 double，先按分四舍五入（AwayFromZero）再转换，
-                // 避免 decimal→double 的尾差进入单元格，保证每日分类金额与票面合计精确到分一致
-                s.Cells[date.Day+1,col].Value2=(double)decimal.Round(group.Sum(x=>x.Amount),2,MidpointRounding.AwayFromZero);
-            }
-            for(int row=2;row<=days+1;row++){s.Cells[row,6].Formula=$"=SUM(B{row}:E{row})";s.Rows[row].RowHeight=80;s.Cells[row,noteColumn].WrapText=true;}
-            for(int col=2;col<=6;col++){var letter=WorkbookPackage.Column(col);s.Cells[days+2,col].Formula=$"=SUM({letter}2:{letter}{days+1})";}
-            s.Range[$"B2:F{days+2}"].NumberFormat="0.00";
-            // 在新文件里重建已开票附件，允许接收没有本程序对象名称的合法历史表；原文件只读。
-            dynamic priorObjects = s.OLEObjects();
-            for (int i=(int)priorObjects.Count;i>=1;i--) priorObjects.Item(i).Delete();
-            foreach(var invoice in job.All)
-            {
-                dynamic objects=s.OLEObjects();dynamic cell=s.Cells[InvoiceLayout.Row(invoice,days),invoice.Purpose==InvoicePurposes.Substitute?7:starts[Array.IndexOf(Categories,invoice.Category)]];
-                dynamic obj=objects.Add(Type.Missing,invoice.Path,false,true,Type.Missing,Type.Missing,"PDF "+invoice.Identity,(double)cell.Left,(double)cell.Top,85d,41d);
-                obj.Name="PDF_"+invoice.Identity;
-            }
-            var presentations=new List<(Invoice,float,float)>();
-            dynamic allObjects=s.OLEObjects();if((int)allObjects.Count!=job.All.Count)throw new InvalidDataException("附件数量不一致");
-            // Map by persistent object name, not list position, after column insertion and app reopening.
-            for(int i=1;i<=(int)allObjects.Count;i++)
-            {
-                dynamic obj=allObjects.Item(i);string name=obj.Name;
-                var invoice=job.All.Single(x=>name=="PDF_"+x.Identity);int groupIndex=Array.IndexOf(Categories,invoice.Category);
-                var siblings=invoice.Purpose==InvoicePurposes.Substitute?substitutes:monthly.Where(x=>x.Date==invoice.Date&&x.Category==invoice.Category).OrderBy(x=>x.Identity,StringComparer.Ordinal).ToArray();
-                int offset=Array.FindIndex(siblings,x=>x.Identity==invoice.Identity);dynamic cell=s.Cells[InvoiceLayout.Row(invoice,days),(invoice.Purpose==InvoicePurposes.Substitute?7:starts[groupIndex])+offset];
-                obj.ShapeRange.LockAspectRatio=0;
-                obj.Width=Math.Max(10,Math.Min(110,(double)cell.Width-8));obj.Height=52;
-                obj.Left=(double)cell.Left+((double)cell.Width-(double)obj.Width)/2;
-                obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;obj.Placement=2;// xlMoveAndSize：对象随单元格移动并调整大小，用户拉宽/拉高单元格时预览图自适应
-                double dx=(double)obj.Left+(double)obj.Width/2-((double)cell.Left+(double)cell.Width/2),dy=(double)obj.Top+(double)obj.Height/2-((double)cell.Top+(double)cell.Height/2);
-                if(Math.Abs(dx)>.6||Math.Abs(dy)>.6)throw new InvalidDataException($"附件中心误差过大 {dx},{dy}");
-                presentations.Add((invoice,(float)(double)obj.Width,(float)(double)obj.Height));snapshots.Add(new{invoice.Identity,dx,dy,row=InvoiceLayout.Row(invoice,days),col=(invoice.Purpose==InvoicePurposes.Substitute?7:starts[groupIndex])+offset});
-            }
-            app.Calculate();var total=Convert.ToDecimal(s.Cells[days+2,6].Value2);
-            // 总计勾稽改用金融口径分级判等：双方按分舍入后精确比较，消除 Excel SUM 的浮点尾差；相差一分及以上仍拒绝
-            if(!BusinessRules.MoneyEquals(total,monthly.Sum(x=>x.Amount)))throw new InvalidDataException("原件金额与月度汇总不一致");
-            s.Activate();app.ActiveWindow.FreezePanes=false;app.ActiveWindow.SplitColumn=0;app.ActiveWindow.SplitRow=1;app.ActiveWindow.FreezePanes=true;app.ActiveWindow.ScrollRow=1;app.ActiveWindow.Zoom=65;s.Range["A1"].Select();book.SaveAs(Path.GetFullPath(job.Target),51);
+            book.SaveAs(Path.GetFullPath(job.Target),51);
             book.Close(false);book=null;app.Quit();
             double officeSeconds=watch.Elapsed.TotalSeconds;
             WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target,retainOtherSheet:job.SaveOnly);
-            if(job.Patch)WorkbookPackage.PatchPreviews(job.Target,presentations,job.Assets);
+            if(job.Patch&&s!=null)WorkbookPackage.PatchPreviews(job.Target,presentations,job.Assets);
             WorkbookPackage.RestoreTypography(job.TypographySource??job.Source,job.Target,!job.NewWorkbook);
             WorkbookPackage.FreezeHeader(job.Target);
             return new{job.Kind,job.Target,count=job.All.Count,total,days,addedColumns,noteColumn,officeSeconds,totalSeconds=watch.Elapsed.TotalSeconds,placements=snapshots};
@@ -166,6 +190,75 @@ internal static class Office
         {
             if(book!=null){try{book.Close(false);}catch{}}
             try{app.Quit();}catch{}Marshal.FinalReleaseComObject(instance);
+        }
+    }
+
+    /// <summary>
+    /// 写入「未开票」sheet：按（日期,分类）汇总已确认无票金额，写当日小计/总计，
+    /// 尾部写新开票（有效替票额）与应付款（无票应付），并以 OLE 嵌入无票图片、
+    /// 用 CW_NOPAY: 前缀 JSON 记录元数据（白字隐藏，超长拆分）。
+    /// 防御性：图片文件缺失不阻断导出；未知类别/非本月记录抛异常由上层统一兜底。
+    /// </summary>
+    private static void WriteNoInvoiceSheet(dynamic sNo,OfficeJob job,DateTime month,int days,decimal noInvoiceTotal,decimal substituteTotal,List<object> snapshots)
+    {
+        var confirmed=(job.NoInvoices??new()).Where(n=>n.Confirmed).ToList();
+        // 表头校验：模板未开票页与已开票结构一致
+        if(!Convert.ToString(sNo.Cells[1,1].Value2)!.Contains("时间")||!Convert.ToString(sNo.Cells[1,2].Value2)!.Contains("住宿"))
+            throw new InvalidDataException("未开票表头不符合正式模板");
+        // 调整日期区行数与本月天数一致
+        int previousDays=0;for(int row=2;row<40;row++){if(Convert.ToString(sNo.Cells[row,1].Value2)=="总计")break;previousDays++;}
+        if(previousDays is <28 or >31)throw new InvalidDataException("未开票历史日期区或总计无法确定");
+        if(days>previousDays)sNo.Rows[$"{previousDays+2}:{days+1}"].Insert();
+        if(days<previousDays)sNo.Rows[$"{days+2}:{previousDays+1}"].Delete();
+        for(int day=1;day<=days;day++){sNo.Cells[day+1,1].Value2=month.AddDays(day-1).ToOADate();sNo.Cells[day+1,1].NumberFormat="yyyymmdd";}
+        sNo.Cells[days+2,1].Value2="总计";
+        // 清空数据区与尾部旧内容
+        sNo.Range[$"B2:E{days+1}"].ClearContents();
+        sNo.Range[$"A{days+3}:F{days+6}"].Interior.Pattern=-4142;
+        sNo.Range[$"E{days+3}:F{days+6}"].ClearContents();
+        // 按（日期,分类）汇总已确认无票金额写入 B-E；列映射 B住宿费 C车辆费 D交通票据 E其他费用
+        foreach(var group in confirmed.GroupBy(x=>(x.Date,x.Category)))
+        {
+            var date=DateTime.ParseExact(group.Key.Date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
+            if(date.Year!=month.Year||date.Month!=month.Month)throw new InvalidDataException("非本月无票记录不可导出");
+            int col=Array.IndexOf(Categories,group.Key.Category)+2;if(col<2)throw new InvalidDataException("无票记录未知类别");
+            sNo.Cells[date.Day+1,col].Value2=(double)decimal.Round(group.Sum(x=>x.Amount),2,MidpointRounding.AwayFromZero);
+        }
+        // F 列当日小计 + 各列总计
+        for(int row=2;row<=days+1;row++)sNo.Cells[row,6].Formula=$"=SUM(B{row}:E{row})";
+        for(int col=2;col<=6;col++){var letter=WorkbookPackage.Column(col);sNo.Cells[days+2,col].Formula=$"=SUM({letter}2:{letter}{days+1})";}
+        sNo.Range[$"B2:F{days+2}"].NumberFormat="0.00";
+        // 尾部：Row days+3 新开票=有效替票额；Row days+4 应付款=无票应付（无票-有效替票，下限 0）
+        sNo.Cells[days+3,5].Value2="新开票";
+        sNo.Cells[days+3,6].Value2=(double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal,noInvoiceTotal),2,MidpointRounding.AwayFromZero);
+        sNo.Cells[days+4,5].Value2="应付款";
+        sNo.Cells[days+4,6].Value2=(double)decimal.Round(AmountMath.NoInvoicePayable(noInvoiceTotal,substituteTotal),2,MidpointRounding.AwayFromZero);
+        sNo.Range[$"F{days+3}:F{days+4}"].NumberFormat="0.00";
+        sNo.Rows[days+3].RowHeight=80;sNo.Rows[days+4].RowHeight=40;
+        // JSON 元数据：序列化已确认无票记录，前缀 CW_NOPAY:，写数据区外单元格（AX 列起），字体白色隐藏；超 32767 拆分多格
+        var json=JsonSerializer.Serialize(confirmed);
+        const string prefix="CW_NOPAY:";const int chunk=30000;const int metaCol=50; // 留余量，Excel 单元格文本上限 32767
+        for(int i=0,written=0;written<json.Length;i++,written+=chunk)
+        {
+            string piece=prefix+json.Substring(written,Math.Min(chunk,json.Length-written));
+            var cell=sNo.Cells[1,metaCol+i];cell.Value2=piece;cell.Font.Color=16777215; // 白字隐藏
+        }
+        // OLE 嵌入无票图片：先清旧对象，再从 G 列（7）起按日期行排列，同日多笔横向错开；缺失图片跳过不阻断
+        dynamic priorNo=sNo.OLEObjects();
+        for(int i=(int)priorNo.Count;i>=1;i--)priorNo.Item(i).Delete();
+        foreach(var g in confirmed.GroupBy(n=>n.Date).OrderBy(g=>g.Key,StringComparer.Ordinal))
+        {
+            var date=DateTime.ParseExact(g.Key,"yyyy-MM-dd",CultureInfo.InvariantCulture);int row=date.Day+1;int slot=0;
+            foreach(var pay in g.OrderBy(x=>x.Sha256,StringComparer.Ordinal))
+            {
+                if(!File.Exists(pay.Path)){snapshots.Add(new{pay.Sha256,missing=true});continue;}
+                dynamic cell=sNo.Cells[row,7+slot];
+                dynamic objs=sNo.OLEObjects();
+                dynamic obj=objs.Add(Type.Missing,pay.Path,false,true,Type.Missing,Type.Missing,"NOPAY "+pay.Sha256,(double)cell.Left,(double)cell.Top,85d,52d);
+                obj.Name="NOPAY_"+pay.Sha256;obj.Placement=2;
+                snapshots.Add(new{pay.Sha256,row,col=7+slot});
+                slot++;
+            }
         }
     }
 }
