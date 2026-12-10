@@ -1,0 +1,109 @@
+<ui:FluentWindow x:Class="Reimbursement.Desktop.Views.TaxCodeWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+ xmlns:conv="clr-namespace:Reimbursement.Desktop.Converters"
+ Title="商品税收分类编码查询" Width="1180" Height="820" MinWidth="900" MinHeight="600"
+ WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True" WindowBackdropType="None"
+ FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="{StaticResource InkBrush}" Background="{StaticResource CanvasBrush}" UseLayoutRounding="True">
+ <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../Styles/TaxTools.xaml"/></ResourceDictionary.MergedDictionaries><conv:RowIndexConverter x:Key="RowIndexConverter"/></ResourceDictionary></Window.Resources>
+ <Grid Background="{StaticResource CanvasBrush}">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="44"/>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition/>
+   <RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+
+  <!-- 标题栏 -->
+  <ui:TitleBar Title="商品税收分类编码查询"><ui:TitleBar.Icon><ui:ImageIcon Source="pack://application:,,,/Assets/App.ico"/></ui:TitleBar.Icon></ui:TitleBar>
+
+  <!-- 头部：标题 + 右侧按钮 -->
+  <Grid Grid.Row="1" Margin="24,12,24,8">
+   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <StackPanel>
+    <TextBlock Text="商品和服务税收分类编码查询" FontSize="25" FontWeight="SemiBold"/>
+    <TextBlock Text="按编码 / 名称 / 简称 / 同义词模糊搜索，默认显示全部编码（含汇总分类节点），取消勾选仅查看可开票明细；单击行展开详情，再次单击收起" Style="{StaticResource Caption}" Margin="0,6,16,0" TextWrapping="Wrap"/>
+   </StackPanel>
+   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+    <ui:Button Content="关于" Icon="{ui:SymbolIcon Info24}" Click="About_Click" Margin="0,0,10,0"/>
+    <ui:Button Content="财务平台" Icon="{ui:SymbolIcon ArrowLeft24}" Click="Platform_Click"/>
+   </StackPanel>
+  </Grid>
+
+  <!-- 搜索栏：关键词 + 大类 + 汇总节点开关 -->
+  <Border Grid.Row="2" Style="{StaticResource TaxPanel}" Margin="24,0,24,12">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="220"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <ui:TextBox x:Name="SearchBox" PlaceholderText="输入编码、名称、简称或关键词，即时搜索…" TextChanged="SearchBox_TextChanged" MinHeight="36" VerticalContentAlignment="Center"/>
+    <ComboBox x:Name="CategoryCombo" Grid.Column="1" Margin="12,0,0,0" MinHeight="36" SelectionChanged="CategoryCombo_SelectionChanged" AutomationProperties.Name="大类"/>
+    <CheckBox x:Name="IncludeSummary" Grid.Column="2" Content="包含汇总分类节点" IsChecked="True" VerticalAlignment="Center" Margin="16,0,0,0" Checked="Filter_Changed" Unchecked="Filter_Changed"/>
+   </Grid>
+  </Border>
+
+  <!-- 版本状态条 + 进度条 -->
+  <Border Grid.Row="3" Margin="24,0,24,12" Padding="14,10" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8">
+   <StackPanel>
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <TextBlock x:Name="VersionText" Text="正在加载本地数据…" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+     <Button x:Name="RetryUpdate" Grid.Column="1" Content="检查更新" Click="RetryUpdate_Click" Padding="10,4" Visibility="Collapsed" Margin="12,0,0,0" Background="Transparent" BorderBrush="{StaticResource LineBrush}" Foreground="{StaticResource InkBrush}"/>
+    </Grid>
+    <ProgressBar x:Name="UpdateProgress" Height="4" Minimum="0" Maximum="100" Margin="0,8,0,0" Visibility="Collapsed"/>
+   </StackPanel>
+  </Border>
+
+  <!-- 结果表格 -->
+  <Border Grid.Row="4" Style="{StaticResource TaxPanel}" Margin="24,0,24,0">
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <TextBlock x:Name="ResultSummary" Text="共 0 条" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+    <ui:DataGrid x:Name="ResultGrid" Grid.Row="1" Style="{StaticResource TaxGrid}" RowStyle="{StaticResource TaxRow}" CellStyle="{StaticResource TaxCell}"
+     AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+     HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SelectionMode="Single" RowDetailsVisibilityMode="VisibleWhenSelected"
+     PreviewMouseLeftButtonDown="ResultGrid_PreviewMouseLeftButtonDown" MouseLeftButtonUp="ResultGrid_MouseLeftButtonUp" MouseDoubleClick="ResultGrid_MouseDoubleClick">
+     <DataGrid.Columns>
+      <!-- 序号列：通过 RowIndexConverter 取数据项在列表中的位置，过滤/搜索后自动重排 -->
+      <DataGridTextColumn Header="序号" Width="60" IsReadOnly="True" CanUserSort="False">
+       <DataGridTextColumn.Binding>
+        <MultiBinding Converter="{StaticResource RowIndexConverter}">
+         <Binding RelativeSource="{RelativeSource AncestorType=DataGrid}"/>
+         <Binding/>
+        </MultiBinding>
+       </DataGridTextColumn.Binding>
+       <DataGridTextColumn.ElementStyle>
+        <Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+       </DataGridTextColumn.ElementStyle>
+      </DataGridTextColumn>
+      <DataGridTextColumn Header="编码" Binding="{Binding Code}" Width="210"/>
+      <DataGridTextColumn Header="简称（票面名称）" Binding="{Binding ShortName}" Width="200"/>
+      <DataGridTextColumn Header="分类名称" Binding="{Binding Name}" Width="*"/>
+      <DataGridTextColumn Header="税率" Binding="{Binding TaxRate}" Width="70"/>
+      <DataGridTextColumn Header="征收率" Binding="{Binding LevyRate}" Width="70"/>
+      <DataGridTextColumn Header="特殊政策" Binding="{Binding Policy}" Width="120"/>
+     </DataGrid.Columns>
+     <DataGrid.RowDetailsTemplate>
+      <DataTemplate>
+       <Border Margin="12,6" Padding="12" Background="#1E2A38" CornerRadius="6">
+        <StackPanel>
+         <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+         <!-- 说明：Run.Text 依赖属性默认是 TwoWay 绑定，而 TaxCode 多数属性（含只读计算属性 LevelText）没有运行时 setter，
+              若不显式声明 Mode=OneWay，模板实例化时会抛“无法对只读属性进行 TwoWay 绑定”并导致程序崩溃。 -->
+         <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,2"><Run Text="同义词："/><Run Text="{Binding Keywords, Mode=OneWay}"/></TextBlock>
+         <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,2"><Run Text="上级编码："/><Run Text="{Binding Parent, Mode=OneWay}"/></TextBlock>
+         <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,2"><Run Text="层级："/><Run Text="{Binding LevelText, Mode=OneWay}"/></TextBlock>
+         <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"><Run Text="备注 / 依据："/><Run Text="{Binding Remark, Mode=OneWay}"/></TextBlock>
+        </StackPanel>
+       </Border>
+      </DataTemplate>
+     </DataGrid.RowDetailsTemplate>
+    </ui:DataGrid>
+   </Grid>
+  </Border>
+
+  <!-- 底部说明 -->
+  <TextBlock Grid.Row="5" Text="数据来源：国家税务总局税收分类编码表（快审计整理发布）。单击行可展开详情、再次单击收起；双击编码列复制编码。仅供参考，开票以电子发票服务平台为准。" Style="{StaticResource Caption}" Margin="24,12,24,16" TextWrapping="Wrap"/>
+ </Grid>
+</ui:FluentWindow>

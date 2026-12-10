@@ -30,6 +30,6 @@ public partial class LaborTaxWindow : Wpf.Ui.Controls.FluentWindow
         return null;
     }
     private void Policy_Click(object sender,RoutedEventArgs e)=>new TaxPolicyWindow(false){Owner=this}.ShowDialog();
-    private void Platform_Click(object sender,RoutedEventArgs e)=>FinanceAccessWindow.Open();
+    private void Platform_Click(object sender,RoutedEventArgs e){ FinanceAccessWindow.Open(); Close(); }
     private void Copy_Click(object sender,RoutedEventArgs e)=>Feedback.Text=TaxWindowSupport.Copy(Model);
 }

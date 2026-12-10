@@ -41,7 +41,7 @@
    <StackPanel><TextBlock Text="整理报销单" Foreground="#EAF1F7" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="月度发票整理，导入发票，核对原票，一次导出。" Style="{StaticResource Caption}" Margin="0,6,0,0"/></StackPanel>
    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><ui:Button Content="返回启动页" Icon="{ui:SymbolIcon ArrowLeft24}" Padding="12,8" MinHeight="36" Click="Home_Click" IsEnabled="{Binding CanNavigateAway}" ToolTip="{Binding NavigationHint}" ToolTipService.ShowOnDisabled="True" Margin="0,0,8,0"/>
 
-    <ui:Button Content="关于与更新" Icon="{ui:SymbolIcon ArrowSync24}" Click="Update_Click" AutomationProperties.AutomationId="CheckUpdates"/><ui:Button Content="重启" Click="Restart_Click" IsEnabled="{Binding CanNavigateAway}" ToolTip="{Binding NavigationHint}" ToolTipService.ShowOnDisabled="True" Margin="8,0,0,0"/>
+    <ui:Button Content="重启" Click="Restart_Click" IsEnabled="{Binding CanNavigateAway}" ToolTip="{Binding NavigationHint}" ToolTipService.ShowOnDisabled="True"/>
    </StackPanel>
   </Grid>
   <Border Grid.Row="2" Padding="24,4,24,12">

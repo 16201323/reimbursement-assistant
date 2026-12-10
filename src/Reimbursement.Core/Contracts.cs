@@ -68,6 +68,9 @@ public sealed class AppSettings
     public string UpdateManifestUrl { get; set; } = "";
     public string UpdateRepository { get; set; } = "16201323/reimbursement-assistant";
     public string UpdatePublicKeyPem { get; set; } = "";
+    // 商品税收分类编码库：数据源页面（默认快审计整理的税务总局编码表），客户端从此页面解析最新数据文件地址；联网失败时回退本地缓存/内嵌基线
+    public string TaxCodeSourceUrl { get; set; } = "https://www.kuaishenji.com/tools/tax-classification-code";
+    public int TaxCodeTimeoutSeconds { get; set; } = 20;
     // 财务专用登录凭据：始终取自默认配置，不允许用户配置文件覆盖（避免凭据被本地 settings.json 篡改）
     public FinanceAuth Finance { get; set; } = new("yz", "16204");
 }

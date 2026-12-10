@@ -106,6 +106,7 @@ public partial class App : Application
                 text += await Checks.PdfPreviewChecks.RunAsync();
                 text += Checks.FinanceNavigationChecks.Run();
                 text += await Checks.TaxToolsChecks.RunAsync(e.Args.Contains("--capture"));
+                text += await Checks.TaxCodeChecks.RunAsync(e.Args.Contains("--capture"));
             }
             catch (Exception ex) { failures++; text += "FAIL XAML: " + ex + "\n"; }
             File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "state-checks.txt"), text);

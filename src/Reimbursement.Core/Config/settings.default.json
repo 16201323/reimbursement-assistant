@@ -16,5 +16,7 @@
   },
   "UpdateManifestUrl": "",
   "UpdatePublicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA2p6HMI9jKD6XA8LU/2N2\nzXDhB8T7TGTCURaHOkK4P6HF20C4GnNsCHNpbkunic/ru4IpnSJuaH9IoIHquILd\n8wyzw0gnvj6ADMJN/GJDgsm5O18V6sTvncvFRuG7jbEeb8mvzM/LEcR0dnx2pbkc\nrmpr4FuaMCF8/HeHVhNRC/bhHL0dfpeJHuMMC31rAyfdfN91DQWKHedVf4xpp1t5\nkHfGY9ps+iKmK9honzEuTHm2wGscVUL1rTheciylPdwkaUkA25IL5WhxP2Pz6IZc\n+QP6ngYjjp5iCxWfkb0oTPIH87shj0UBJwNDTzdXRrCyMYMtJHFwGfTD3xf5sLOi\nhGQ5ctX0+Ynzuh3P4sS3bmEyWaCrNu97pk/ctEs+8192NAhY/9NYPylryw65pvBR\n+ef1tRUx8LNIbHuHUGT0E1gzWFXdhiskjQfUzlEPMa6y5zffJFQP8ZxAZq4AbmYK\nPhQ3hfsbC7V0FRQsfvG4mJqf63DAEagPrYMLSPWcoVo1AgMBAAE=\n-----END PUBLIC KEY-----",
-  "UpdateRepository": "16201323/reimbursement-assistant"
+  "UpdateRepository": "16201323/reimbursement-assistant",
+  "TaxCodeSourceUrl": "https://www.kuaishenji.com/tools/tax-classification-code",
+  "TaxCodeTimeoutSeconds": 20
 }

@@ -65,5 +65,5 @@ public partial class FinanceWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception ex) { AppDialog.Show(this, Services.UserMessage.From(ex)); }
     }
 
-    private void Back_Click(object sender, RoutedEventArgs e) => FinanceAccessWindow.Open();
+    private void Back_Click(object sender, RoutedEventArgs e) { FinanceAccessWindow.Open(); Close(); }
 }

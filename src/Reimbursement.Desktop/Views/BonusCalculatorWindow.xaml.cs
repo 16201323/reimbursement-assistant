@@ -21,5 +21,5 @@ public partial class BonusCalculatorWindow : Wpf.Ui.Controls.FluentWindow
     }
 
     private void Back_Click(object sender, RoutedEventArgs e) => Close();
-    private void Platform_Click(object sender, RoutedEventArgs e) => FinanceAccessWindow.Open();
+    private void Platform_Click(object sender, RoutedEventArgs e) { FinanceAccessWindow.Open(); Close(); }
 }

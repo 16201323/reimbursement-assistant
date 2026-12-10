@@ -14,6 +14,6 @@ public partial class WaterFundWindow : Wpf.Ui.Controls.FluentWindow
         Model.ConfirmOverwrite+=message=>MessageBox.Show(this,message,"更新本期台账",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     }
     private void Policy_Click(object sender,RoutedEventArgs e)=>new TaxPolicyWindow(true){Owner=this}.ShowDialog();
-    private void Platform_Click(object sender,RoutedEventArgs e)=>FinanceAccessWindow.Open();
+    private void Platform_Click(object sender,RoutedEventArgs e){ FinanceAccessWindow.Open(); Close(); }
     private void Copy_Click(object sender,RoutedEventArgs e)=>Feedback.Text=TaxWindowSupport.Copy(Model);
 }

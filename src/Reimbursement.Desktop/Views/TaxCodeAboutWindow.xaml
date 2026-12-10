@@ -1,0 +1,40 @@
+<ui:FluentWindow x:Class="Reimbursement.Desktop.Views.TaxCodeAboutWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+ Title="关于 · 税收分类编码查询" Width="520" SizeToContent="Height"
+ WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True" WindowBackdropType="None" ResizeMode="NoResize"
+ FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="{StaticResource InkBrush}" Background="{StaticResource CanvasBrush}">
+ <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../Styles/TaxTools.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></Window.Resources>
+ <Grid Background="{StaticResource CanvasBrush}" Margin="24,16,24,20">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel Grid.Row="0">
+   <TextBlock Text="商品和服务税收分类编码查询" FontSize="20" FontWeight="SemiBold"/>
+   <TextBlock x:Name="VersionLabel" Text="数据版本：" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+  </StackPanel>
+
+  <Border Grid.Row="1" Style="{StaticResource TaxPanel}" Margin="0,14,0,0">
+   <StackPanel>
+    <TextBlock Text="数据来源" FontWeight="SemiBold" Margin="0,0,0,6"/>
+    <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}">国家税务总局发布的《商品和服务税收分类编码表》（依据税务总局公告 2017 年第 45 号），由第三方“快审计”整理为在线 JSON 发布；本工具随包内嵌一份基线，并在联网时自动获取最新版。</TextBlock>
+   </StackPanel>
+  </Border>
+
+  <Border Grid.Row="2" Style="{StaticResource TaxPanel}" Margin="0,12,0,0">
+   <StackPanel>
+    <TextBlock Text="资源链接" FontWeight="SemiBold" Margin="0,0,0,6"/>
+    <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,2"><Run Text="在线查询与数据："/><Hyperlink NavigateUri="https://www.kuaishenji.com/tools/tax-classification-code" RequestNavigate="Link_Navigate">快审计 · 税收分类编码查询</Hyperlink></TextBlock>
+    <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,2"><Run Text="政策依据："/><Hyperlink NavigateUri="http://www.chinatax.gov.cn/chinatax/n810341/n810755/c2929141/content.html" RequestNavigate="Link_Navigate">税务总局公告 2017 年第 45 号</Hyperlink></TextBlock>
+    <TextBlock Style="{StaticResource Caption}"><Run Text="开票平台："/><Hyperlink NavigateUri="https://inv-veri.chinatax.gov.cn/" RequestNavigate="Link_Navigate">电子发票服务平台</Hyperlink></TextBlock>
+   </StackPanel>
+  </Border>
+
+  <Border Grid.Row="3" Style="{StaticResource TaxPanel}" Margin="0,12,0,0" Background="#3A2A2A">
+   <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}" Text="免责声明：本功能仅供查询参考，不构成开票依据。实际开票的税收分类编码、税率与征收率，以电子发票服务平台及当期税收政策为准。"/>
+  </Border>
+
+  <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+   <ui:Button Content="关闭" Click="Close_Click" Appearance="Primary"/>
+  </StackPanel>
+ </Grid>
+</ui:FluentWindow>

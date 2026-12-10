@@ -11,6 +11,7 @@ public partial class FinanceAccessWindow : Wpf.Ui.Controls.FluentWindow
     private static BonusCalculatorWindow? _bonus;
     private static LaborTaxWindow? _labor;
     private static WaterFundWindow? _water;
+    private static TaxCodeWindow? _taxCode;
 
     public FinanceAccessWindow()
     {
@@ -37,7 +38,8 @@ public partial class FinanceAccessWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (_access is { IsVisible: true })
         {
-            if (FinanceSession.IsLoggedIn && owner is StartupWindow startup) startup.Close();
+            // 财务面板已打开：无论是否登录，都关闭作为所有者的启动页（打开账号密码输入框时启动页即应关闭）
+            if (owner is StartupWindow startup) startup.Close();
             if (_access.WindowState == WindowState.Minimized) _access.WindowState = WindowState.Normal;
             _access.RestoreTheme(); _access.Activate(); return;
         }
@@ -45,6 +47,10 @@ public partial class FinanceAccessWindow : Wpf.Ui.Controls.FluentWindow
         _access = access;
         access.Closed += (_, _) => { if (ReferenceEquals(_access, access)) _access = null; };
         access.Show();
+        // 打开财务登录面板即关闭启动页：先同步登记保活，否则关启动页时会被 ApplicationNavigation 判定为“放弃”而退出进程
+        // （RegisterOpen 与 Loaded 中的登记会重复添加弱引用，关闭时 UnregisterOpen 会全部移除，无副作用）
+        FinanceSession.RegisterOpen(access);
+        if (owner is StartupWindow startupOwner) { access.Owner = null; startupOwner.Close(); }
         if (FinanceSession.IsLoggedIn) access.EnterPlatform();
     }
 
@@ -116,5 +122,14 @@ public partial class FinanceAccessWindow : Wpf.Ui.Controls.FluentWindow
         if (_water == null) { _water = new(); _water.Closed += (_, _) => _water = null; }
         if (_water.WindowState == WindowState.Minimized) _water.WindowState = WindowState.Normal;
         _water.Show(); _water.Activate();
+    }
+
+    // 商品税收分类编码查询：单例子窗口，复用现有打开/激活模式
+    private void TaxCode_Click(object sender, RoutedEventArgs e)
+    {
+        if (!FinanceSession.IsLoggedIn) return;
+        if (_taxCode == null) { _taxCode = new(); _taxCode.Closed += (_, _) => _taxCode = null; }
+        if (_taxCode.WindowState == WindowState.Minimized) _taxCode.WindowState = WindowState.Normal;
+        _taxCode.Show(); _taxCode.Activate();
     }
 }
