@@ -7,6 +7,9 @@ public record Invoice(string Path, string Origin, string Sha256, string Number, 
 {
     public string Identity => string.IsNullOrEmpty(Code) ? Number : Code + "_" + Number;
 }
+// 无票报销记录（付款截图）：与 Invoice 不同，无 PDF 可识别，金额/日期/分类均为人工填写；
+// 仅 Confirmed=true 的记录才计入合计与导出。Sha256 用于与导出 xlsx 中嵌入的图片锚点匹配（历史回读）。
+public record NoInvoicePayment(string Path, string Sha256, string Date, string Category, decimal Amount, bool Confirmed, string Origin = "", string? Note = null);
 public record InvoiceItem(string Name, decimal Amount, decimal? TaxAmount, string TaxTreatment,
     int Page, double Left, double Bottom, double Right, double Top);
 public record InvoiceRecognitionInfo(string Kind, string Subtype, string RuleVersion, string TextEngine, InvoiceItem[] Items);

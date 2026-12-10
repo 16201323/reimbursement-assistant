@@ -73,7 +73,18 @@ internal static class EngineChecks
         var outDir=Path.Combine(request.WorkDirectory,"fin-export-out");
         var expR=WorkerOperations.Run(new WorkerRequest("finance-export",request.WorkDirectory,Inputs:[p1,p2],Invoices:[inv],Target:outDir));
         SelfTests.Assert(File.Exists(Path.Combine(outDir,"01_INV_001_未知销方_100.00.pdf"))&&File.Exists(Path.Combine(outDir,"02_未知票号_未知销方_未知金额.pdf")),"finance-export：序号_发票号码_销方名称_总金额命名，缺失字段明确未知");
-        return new(Target:"32 项业务/配置检查通过");
+        // ===== 无票报销：替票对冲金额计算（纯函数，无外部依赖）=====
+        // 业务规则：有效替票=min(替票,无票)，替票超额部分作废；有票应付=月度+有效替票；无票应付=max(无票-替票,0)；总应付=有票+无票（恒等）
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.EffectiveSubstitute(150m,100m),100m),"对冲：替票>无票时有效替票=无票额");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.VoidSubstitute(150m,100m),50m),"对冲：替票超额50元作废");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.InvoicedPayable(1000m,150m,100m),1100m),"对冲：有票应付=月度+有效替票");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.NoInvoicePayable(150m,100m),0m),"对冲：替票全覆盖时无票应付=0");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.TotalPayable(1000m,100m),1100m),"对冲：总应付=有票+无票");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.EffectiveSubstitute(50m,100m),50m),"对冲：替票<无票时有效替票=替票额");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.VoidSubstitute(50m,100m),0m),"对冲：替票未超额无作废");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.NoInvoicePayable(50m,100m),50m),"对冲：部分覆盖时无票应付=无票-替票");
+        SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.InvoicedPayable(1000m,150m,100m)+AmountMath.NoInvoicePayable(150m,100m),AmountMath.TotalPayable(1000m,100m)),"对冲：有票应付+无票应付恒等于总应付");
+        return new(Target:"41 项业务/配置检查通过");
     }
 }
 
