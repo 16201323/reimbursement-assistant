@@ -234,10 +234,12 @@ public sealed partial class MainViewModel
         {
             var result=await _worker.RunAsync(new("history",_taskDirectory,File:path),_operation!.Token,WorkerProgress);
             var company=Settings.Companies.FirstOrDefault(c=>result.Invoices!.All(i=>BusinessRules.Validate(i,c,result.Month!)=="可报销"))??throw new InvalidDataException("历史购买方名称及税号未匹配公司配置，或必填字段缺失");
-            SelectedNoInvoice=null;NoInvoicePayments.Clear();   // 先清空，Task 10 再从历史 result.NoInvoicePayments 恢复
+            SelectedNoInvoice=null;NoInvoicePayments.Clear();   // 先清空，再从历史 result.NoInvoicePayments 恢复
             foreach(var row in Invoices)row.PropertyChanged-=RowChanged;Invoices.Clear();_firstRows.Clear();_firstFiles.Clear();Issues.Clear();
             _company=company.Name;_year=int.Parse(result.Month![..4]);_month=int.Parse(result.Month[5..]);IsAppend=true;_historyFile=path;_purposeSelections.Clear();_activePurpose=InvoicePurposes.Monthly;
             foreach(var invoice in result.Invoices!)AddRow(From(invoice,invoice.Path,invoice.Origin,[],historical:true));
+            // 恢复无票记录到 UI：Worker 已从历史报销单 OLE 提取图片到任务目录并回填 Path；旧版无未开票 sheet 时返回 null，LoadNoInvoicePayments 已做 null 防御
+            LoadNoInvoicePayments(result.NoInvoicePayments);
             Revalidate();HistoryValidated=true;SelectedInvoice=Invoices.FirstOrDefault(r=>r.Purpose==ActivePurpose);Notice="历史原件及每日金额已校验；原报销单只读保留。";End("历史报销单已载入");
         }
         catch(Exception ex){Report(ex,path);End("历史报销单未载入");}
