@@ -6,36 +6,69 @@ public sealed partial class MainViewModel
 {
     private string _activePurpose = InvoicePurposes.Monthly;
     private readonly Dictionary<string, string> _purposeSelections = [];
+    // 无票合计（仅计已确认记录）；数据源由无票页签逻辑（Task 8）在确认状态变化时调 UpdateNoInvoiceAmount 刷新
+    private decimal _noInvoiceAmount;
     public string ActivePurpose
     {
         get => _activePurpose;
         set
         {
-            if (!InvoicePurposes.IsValid(value) || value == _activePurpose) return;
+            // UI 三态页签都合法；切到无票时不允许落在纠正态，且会保存当前页签选中行
+            if (!InvoicePurposes.IsValidUiPurpose(value) || value == _activePurpose) return;
             if (IsCorrecting) { BlockCorrectionSwitch(); return; }
             if (SelectedInvoice != null) _purposeSelections[_activePurpose] = SelectedInvoice.RowId;
             _activePurpose = value;
             VisibleInvoices.Refresh();
+            // 无票页签不显示发票列表，SelectedInvoice 置空由可见集合为空自然驱动
             SelectedInvoice = VisibleInvoices.Cast<InvoiceRow>().FirstOrDefault(r => r.RowId == _purposeSelections.GetValueOrDefault(value))
                 ?? VisibleInvoices.Cast<InvoiceRow>().FirstOrDefault();
             Refresh();
         }
     }
     public bool IsSubstitute => ActivePurpose == InvoicePurposes.Substitute;
-    public int PurposeIndex { get => IsSubstitute ? 1 : 0; set => ActivePurpose = value == 1 ? InvoicePurposes.Substitute : InvoicePurposes.Monthly; }
-    public bool ShowCategoryFilter => !IsSubstitute;
+    public bool IsNoInvoice => ActivePurpose == InvoicePurposes.NoInvoice;
+    // 页签索引三态：0=有票报销(Monthly) 1=替票(Substitute) 2=无票报销(NoInvoice)，与 XAML TabItem 顺序一一对应
+    public int PurposeIndex
+    {
+        get => ActivePurpose switch { InvoicePurposes.Substitute => 1, InvoicePurposes.NoInvoice => 2, _ => 0 };
+        set => ActivePurpose = value switch { 1 => InvoicePurposes.Substitute, 2 => InvoicePurposes.NoInvoice, _ => InvoicePurposes.Monthly };
+    }
+    public bool ShowCategoryFilter => !IsSubstitute && !IsNoInvoice;
     public bool CanSwitchPurpose => !IsCorrecting;
-    public bool IsPurposeEmpty => !Invoices.Any(r=>r.Purpose==ActivePurpose);
+    public bool IsPurposeEmpty => !IsNoInvoice && !Invoices.Any(r => r.Purpose == ActivePurpose);
     public string BuyerColumnHeader => IsSubstitute ? "购买方" : "费用 / 购买方";
-    public string ImportButtonText => IsSubstitute ? "导入替票" : "导入发票";
-    public string ListTitle => IsSubstitute ? "公司替票" : "月度报销";
+    public string ImportButtonText => IsNoInvoice ? "导入截图" : IsSubstitute ? "导入替票" : "导入发票";
+    public string ListTitle => IsNoInvoice ? "无票报销" : IsSubstitute ? "公司替票" : "月度报销";
     public string CorrectionHint => IsSubstitute ? "公司替票仅识别失败时允许人工纠正；正常住宿替票不可修改。" : "异常票可纠正字段；正常住宿票可确认入住日期。历史票不可修改。";
     public decimal MonthlyAmount => Invoices.Where(r => r.IsIncluded && r.Purpose == InvoicePurposes.Monthly).Sum(r => r.Amount);
     public decimal SubstituteAmount => Invoices.Where(r => r.IsIncluded && r.Purpose == InvoicePurposes.Substitute).Sum(r => r.Amount);
-    public string BreakdownText => $"月度报销 ¥{MonthlyAmount:N2}　公司替票 ¥{SubstituteAmount:N2}";
+    public decimal NoInvoiceAmount => _noInvoiceAmount;
+    // 替票无效金额 = 替票超出无票的部分（作废）；仅当替票>无票时为正
+    public decimal VoidSubstituteAmount => AmountMath.VoidSubstitute(SubstituteAmount, NoInvoiceAmount);
+    // 总应付 = 有票 + 无票（替票只 redistributes，不改变总额）
+    public decimal TotalPayableAmount => AmountMath.TotalPayable(MonthlyAmount, NoInvoiceAmount);
+    // 底部汇总：有票 / 无票 / 替票 / [替票无效] / 总应付；替票无效仅在超额时展示，否则省略
+    public string BreakdownText
+    {
+        get
+        {
+            var parts = new List<string>
+            {
+                $"有票报销 ¥{MonthlyAmount:N2}",
+                $"无票报销 ¥{NoInvoiceAmount:N2}",
+                $"替票 ¥{SubstituteAmount:N2}"
+            };
+            if (SubstituteAmount > NoInvoiceAmount) parts.Add($"替票无效 ¥{VoidSubstituteAmount:N2}");
+            parts.Add($"总应付 ¥{TotalPayableAmount:N2}");
+            return string.Join("　｜　", parts);
+        }
+    }
     public string EmptySideWarning => TotalCount == 0 ? "" : !Invoices.Any(r => r.IsIncluded && r.Purpose == InvoicePurposes.Monthly)
         ? "月度报销没有可导出的发票，请注意检查是否需要填写。确认无须填写后，可继续导出。"
         : !Invoices.Any(r => r.IsIncluded && r.Purpose == InvoicePurposes.Substitute)
         ? "公司替票没有可导出的发票，请注意检查是否需要填写。确认无须填写后，可继续导出。" : "";
-    private bool IsVisibleRow(InvoiceRow row) => row.Purpose == ActivePurpose && (IsSubstitute || Category == "全部" || row.Category == Category);
+    // 无票页签不显示发票列表：任何发票行在该页签下都不可见（无票列表由 Task 8 的独立 DataGrid 承载）
+    private bool IsVisibleRow(InvoiceRow row) => !IsNoInvoice && row.Purpose == ActivePurpose && (IsSubstitute || Category == "全部" || row.Category == Category);
+    // 由无票页签逻辑在集合/确认状态变化时调用，刷新无票合计与底部汇总
+    internal void UpdateNoInvoiceAmount(decimal value) { _noInvoiceAmount = value; Refresh(); }
 }
