@@ -45,7 +45,8 @@ internal static class WorkbookVerifier
             var expected=col==6?monthly.Sum(x=>x.Amount):monthly.Where(x=>x.Category==cats[col-2]).Sum(x=>x.Amount);
             SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells[key],CultureInfo.InvariantCulture),expected),"月度分类合计: "+key);
         }
-        SelfTests.Assert(cells["E"+(days+3)]=="新开票" && cells["E"+(days+4)]=="应发","替票与应发行标签");
+        // 非超额尾部布局：E(tr+1)=新开票、E(tr+2)=应付款（Office 文案已由「应发」统一为「应付款」，断言需同步）
+        SelfTests.Assert(cells["E"+(days+3)]=="新开票" && cells["E"+(days+4)]=="应付款","替票与应付款行标签");
         SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells["F"+(days+3)],CultureInfo.InvariantCulture),job.All.Where(i=>i.Purpose==InvoicePurposes.Substitute).Sum(i=>i.Amount)),"替票合计");
         SelfTests.Assert(WorkbookPackage.FormulaAt(cellXml,"F"+(days+4))==$"SUM(F{days+2}:F{days+3})","应发公式");
         SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells["F"+(days+4)],CultureInfo.InvariantCulture),job.All.Sum(i=>i.Amount)),"应发金额");

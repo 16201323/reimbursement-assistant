@@ -164,27 +164,34 @@ internal static partial class WorkerOperations
     }
     private static WorkerResult Export(WorkerRequest r)
     {
-        var all=r.Invoices ?? throw new InvalidDataException("没有导出发票");
-        if(all.Count==0 || all.Select(i=>i.Identity).Distinct().Count()!=all.Count)throw new InvalidDataException("没有发票或包含重复发票");
+        // 纯无票导出合法：Invoices 为空但有已确认无票记录时放行（与 CanExport 口径一致）；两者皆空才报错
+        var all=r.Invoices ?? new List<Invoice>();
+        var confirmedNo=(r.NoInvoicePayments ?? new List<NoInvoicePayment>()).Where(n=>n.Confirmed).ToList();
+        if(all.Count==0 && confirmedNo.Count==0)throw new InvalidDataException("没有可导出的发票或已确认无票记录");
+        if(all.Select(i=>i.Identity).Distinct().Count()!=all.Count)throw new InvalidDataException("包含重复发票");
         if(all.Any(i=>!InvoicePurposes.IsValid(i.Purpose)))throw new InvalidDataException("发票用途无效");
-        var companies = SettingsStore.Load().Companies;
-        var company = companies.SingleOrDefault(c => BusinessRules.Normalize(c.Name) == BusinessRules.Normalize(all[0].Buyer)
-            && BusinessRules.Normalize(c.TaxNumber).Equals(BusinessRules.Normalize(all[0].TaxNumber), StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidDataException("导出校验失败：购买方名称及税号未匹配公司配置");
-        var verified = new List<Invoice>();
-        foreach (var invoice in all)
+        // 公司匹配与原件核验仅针对有票发票：纯无票（all 为空）跳过，避免 all[0] 越界，且无票本就不校验抬头/税号
+        if(all.Count>0)
         {
-            if (BusinessRules.Validate(invoice, company, r.Month ?? "") != "可报销") throw new InvalidDataException("导出校验失败：发票必填字段、公司或月份不符合");
-            var bytes = File.ReadAllBytes(invoice.Path); var hash = Invoices.Hash(bytes);
-            if (!hash.Equals(invoice.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("导出校验失败：PDF原件已变化，请重新识别");
-            var fresh = RecognitionCorrections.Revalidate(invoice);
-            if (fresh.Identity != invoice.Identity || fresh.Amount != invoice.Amount || fresh.Category != invoice.Category || fresh.Date != invoice.Date || fresh.DateSource != invoice.DateSource
-                || fresh.IssueDate != invoice.IssueDate || fresh.Buyer != invoice.Buyer || fresh.TaxNumber != invoice.TaxNumber || fresh.Pages != invoice.Pages)
-                throw new InvalidDataException("导出校验失败：原件重新识别与当前字段不一致，请重新导入");
-            if (BusinessRules.Validate(fresh, company, r.Month ?? "") != "可报销") throw new InvalidDataException("导出校验失败：原件未通过资格检查");
-            verified.Add(fresh with { SourceFiles = invoice.SourceFiles, Purpose = invoice.Purpose });
+            var companies = SettingsStore.Load().Companies;
+            var company = companies.SingleOrDefault(c => BusinessRules.Normalize(c.Name) == BusinessRules.Normalize(all[0].Buyer)
+                && BusinessRules.Normalize(c.TaxNumber).Equals(BusinessRules.Normalize(all[0].TaxNumber), StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidDataException("导出校验失败：购买方名称及税号未匹配公司配置");
+            var verified = new List<Invoice>();
+            foreach (var invoice in all)
+            {
+                if (BusinessRules.Validate(invoice, company, r.Month ?? "") != "可报销") throw new InvalidDataException("导出校验失败：发票必填字段、公司或月份不符合");
+                var bytes = File.ReadAllBytes(invoice.Path); var hash = Invoices.Hash(bytes);
+                if (!hash.Equals(invoice.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("导出校验失败：PDF原件已变化，请重新识别");
+                var fresh = RecognitionCorrections.Revalidate(invoice);
+                if (fresh.Identity != invoice.Identity || fresh.Amount != invoice.Amount || fresh.Category != invoice.Category || fresh.Date != invoice.Date || fresh.DateSource != invoice.DateSource
+                    || fresh.IssueDate != invoice.IssueDate || fresh.Buyer != invoice.Buyer || fresh.TaxNumber != invoice.TaxNumber || fresh.Pages != invoice.Pages)
+                    throw new InvalidDataException("导出校验失败：原件重新识别与当前字段不一致，请重新导入");
+                if (BusinessRules.Validate(fresh, company, r.Month ?? "") != "可报销") throw new InvalidDataException("导出校验失败：原件未通过资格检查");
+                verified.Add(fresh with { SourceFiles = invoice.SourceFiles, Purpose = invoice.Purpose });
+            }
+            all = verified;
         }
-        all = verified;
         var assets=Path.Combine(r.WorkDirectory,"assets");Directory.CreateDirectory(assets);
         for(int i=0;i<all.Count;i++){Program.Progress("生成附件预览",i,all.Count);Preview.Render(all[i].Path,Path.Combine(assets,all[i].Sha256+".png"));}
         var kind=r.Office;
@@ -192,8 +199,18 @@ internal static partial class WorkerOperations
         if(kind is not ("excel" or "wps"))throw new InvalidDataException("办公软件设置无效");
         var job=new OfficeJob(kind,r.Source!,r.Target!,r.Month!,all,all.Select(i=>i.Identity).ToList(),assets,r.NewWorkbook,TypographySource:r.TypographySource,NoInvoices:r.NoInvoicePayments,ExportMode:r.ExportMode);
         Program.Progress("生成报销单",0,all.Count);Office.Export(job);
-        RecognitionWorkbookCorrections.Write(job.Target, all);
-        Program.Progress("回读核验",all.Count,all.Count);WorkbookVerifier.Check(job);
+        // 人工纠正写入依赖已开票页（uninvoiced 模式已删除该页，纯无票无纠正可写），故仅在已开票页存在时执行
+        if(all.Count>0 && r.ExportMode!="uninvoiced")RecognitionWorkbookCorrections.Write(job.Target, all);
+        // 回读核验 WorkbookVerifier.Check 仅适配「单页已开票 + 非超额布局」：
+        // 纯无票 / uninvoiced（无已开票页）、all（双页）、超额替票（尾部多行布局）均不在其有效域，
+        // 跳过时不阻断导出——这些场景的布局正确性由 EngineChecks 导出协议用例覆盖，避免误报导致整体导出失败
+        decimal noInvoiceTotal=confirmedNo.Sum(n=>n.Amount);
+        decimal substituteTotal=all.Where(i=>i.Purpose==InvoicePurposes.Substitute).Sum(i=>i.Amount);
+        bool overSubstitute=noInvoiceTotal>0m && substituteTotal>noInvoiceTotal;
+        if(all.Count>0 && r.ExportMode=="invoiced" && !overSubstitute)
+        {
+            Program.Progress("回读核验",all.Count,all.Count);WorkbookVerifier.Check(job);
+        }
         return new(Target:r.Target);
     }
     public static WorkerResult ReadHistory(WorkerRequest r)

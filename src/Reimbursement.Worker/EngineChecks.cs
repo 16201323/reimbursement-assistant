@@ -250,6 +250,31 @@ internal static class EngineChecks
                             SelfTests.Assert(recCross.All(n => n.Confirmed && File.Exists(n.Path)), "交叉另存：重存后图片可提取、记录均确认"); protoPassed++;
                         }
                     }
+                    // 回归：纯无票导出（无任何有票发票，仅已确认无票记录）走完整 WorkerOperations.Export 端到端应成功
+                    // 覆盖修复点：Invoices 为空不再被「没有发票」前置校验拦截；公司匹配/回读核验在无票时正确跳过
+                    var noOnlyTarget = Path.Combine(request.WorkDirectory, "proto-noonly.xlsx");
+                    var noOnlyResult = WorkerOperations.Run(new WorkerRequest("export", request.WorkDirectory, Source: protoTpl, Target: noOnlyTarget, Month: "2025-07", Office: "excel", Invoices: new List<Invoice>(), NewWorkbook: true, NoInvoicePayments: noList, ExportMode: "all"));
+                    SelfTests.Assert(string.IsNullOrEmpty(noOnlyResult.Error), "纯无票导出：无错误（实际=" + (noOnlyResult.Error ?? "") + "）"); protoPassed++;
+                    SelfTests.Assert(!string.IsNullOrEmpty(noOnlyResult.Target) && File.Exists(noOnlyTarget), "纯无票导出：生成结果文件"); protoPassed++;
+                    if (File.Exists(noOnlyTarget))
+                    {
+                        var pNoOnly = WorkbookPackage.Read(noOnlyTarget);
+                        string? sheetNoOnly = null; try { sheetNoOnly = WorkbookPackage.SheetPart(pNoOnly, "未开票"); } catch { }
+                        SelfTests.Assert(sheetNoOnly is not null, "纯无票导出：未开票页存在"); protoPassed++;
+                        if (sheetNoOnly is not null)
+                        {
+                            var cNoOnly = WorkbookPackage.Cells(pNoOnly, sheetNoOnly);
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoOnly, "F" + tr), 100m), "纯无票导出：未开票总计=无票合计 100"); protoPassed++;
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoOnly, "D13"), 60m), "纯无票导出：7-12 交通票据写入 D13=60"); protoPassed++;
+                            // all 模式下已开票页保留但为空表（无发票数据），总计应为 0
+                            string? sheetInvOnly = null; try { sheetInvOnly = WorkbookPackage.SheetPart(pNoOnly, "已开票"); } catch { }
+                            if (sheetInvOnly is not null)
+                            {
+                                var cInvOnly = WorkbookPackage.Cells(pNoOnly, sheetInvOnly);
+                                SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cInvOnly, "F" + tr), 0m), "纯无票导出：已开票页总计为 0（无发票）"); protoPassed++;
+                            }
+                        }
+                    }
                 }
                 protoNote = $"；导出协议 {protoPassed} 项通过（Excel 环境）";
             }
