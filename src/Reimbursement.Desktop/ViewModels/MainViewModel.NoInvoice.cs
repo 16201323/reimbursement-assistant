@@ -37,7 +37,7 @@ public sealed partial class MainViewModel
     public int IncludedNoInvoiceCount => NoInvoicePayments.Count(r => r.IsIncluded && r.IsMonthMatch);
     public int NoInvoiceTotalCount => NoInvoicePayments.Count;
     // 无票页签工具栏计数文案（仅计已纳入参与对冲）
-    public string NoInvoiceCountText => $"无票 {NoInvoiceTotalCount} 笔 · 已纳入 {IncludedNoInvoiceCount} 笔 · ¥{IncludedNoInvoiceAmount:N2}";
+    public string NoInvoiceCountText => $"无票 {NoInvoiceTotalCount} 笔 · 已选 {IncludedNoInvoiceCount} 笔 · ¥{IncludedNoInvoiceAmount:N2}";
 
     public RelayCommand ConfirmNoInvoiceCommand { get; private set; } = null!;
     public RelayCommand RemoveNoInvoiceCommand { get; private set; } = null!;

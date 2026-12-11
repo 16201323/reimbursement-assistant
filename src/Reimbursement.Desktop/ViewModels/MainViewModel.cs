@@ -57,7 +57,7 @@ public sealed partial class MainViewModel : ObservableObject
     public int IssueCount => Issues.Count;
     public bool HasIssues => Issues.Count > 0;
     public string TotalText => $"¥{TotalAmount:N2}";
-    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可报销 {EligibleCount} 张　 未纳入 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未纳入 {ExcludedCount} 张";
+    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可报销 {EligibleCount} 张　 未选择 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未选择 {ExcludedCount} 张";
     public string TotalLabel => $"应发金额 · {TotalCount} 张";
     private bool _taskLocked;
     public void LockTask() { _taskLocked=true; Refresh(); }
