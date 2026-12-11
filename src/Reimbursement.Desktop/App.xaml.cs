@@ -126,6 +126,9 @@ public partial class App : Application
                 // 异常弹窗逻辑：分组顺序/错误置顶/页签与等级筛选/关键词搜索（纯逻辑，不依赖 UI 前台）
                 var iw = Checks.IssuesWindowChecks.Run();
                 failures += iw.Failures; text += iw.Text;
+                // 异常弹窗触发：仅当本次操作新增异常才弹出，旧异常保留不重弹（纯 VM 状态，不依赖 UI 前台）
+                var ip = Checks.IssuesPopupChecks.Run();
+                failures += ip.Failures; text += ip.Text;
             }
             catch (Exception ex) { failures++; text += "FAIL XAML: " + ex + "\n"; }
             File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "state-checks.txt"), text);

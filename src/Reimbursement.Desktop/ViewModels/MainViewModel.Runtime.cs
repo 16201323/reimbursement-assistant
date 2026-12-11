@@ -32,6 +32,7 @@ public sealed partial class MainViewModel
     private readonly Dictionary<string,string> _firstFiles = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _operation, _previewOperation;
     private bool _shuttingDown;
+    private int _issuesCountAtBegin;   // Begin 时的异常数快照；End 据此判定本次操作是否「新增」了异常，避免旧异常导致每次操作结束都重弹弹窗
     // 测试缝：无票截图导入前的 OCR 过滤器。生产用真实 WinRT 实现；单测可注入假过滤器驱动排除分支。
     internal Func<IReadOnlyList<string>, CancellationToken, Task<NoInvoiceImageGate.GateResult>>? NoInvoiceFilterOverride { get; set; }
     public event Action<string?>? ImportRequested;
@@ -75,10 +76,18 @@ public sealed partial class MainViewModel
     }
     private void Begin(string stage)
     {
+        // 快照当前异常数：End 时仅当 Issues 比此快照多（本次操作新增了异常）才弹出异常窗；
+        // 旧异常按设计保留在列表供手动查看，不应因列表非空而在每次成功操作后重弹。
+        _issuesCountAtBegin = Issues.Count;
         _operation?.Dispose();_operation=new();IsBusy=true;_cancelling=false;_elapsed=0;_exported=false;RuntimeStatus=stage;RuntimeProgress=0;Refresh();
     }
     private void End(string status,bool showExistingIssues=true)
-    {IsBusy=false;_cancelling=false;IsIndeterminate=false;RuntimeStatus=status;Refresh();if(showExistingIssues&&Issues.Count>0&&!_shuttingDown)IssuesChanged?.Invoke();}
+    // showExistingIssues=false（导出路径）：永不通过 End 弹窗；true 时仅当本次操作新增了异常（Issues.Count > 快照）才弹窗，
+    // 旧异常保留在列表但不重弹。导出失败改走 ExportFailed 错误对话框（ReportExportFailure 已显式传 false），保持一次失败不弹两窗。
+    {IsBusy=false;_cancelling=false;IsIndeterminate=false;RuntimeStatus=status;Refresh();if(showExistingIssues&&Issues.Count>_issuesCountAtBegin&&!_shuttingDown)IssuesChanged?.Invoke();}
+    // 测试缝：驱动一次 Begin→End，供 IssuesPopupChecks 验证「无新增异常不弹窗」。生产路径由各操作方法调用 Begin/End。
+    internal void BeginForTest(string stage) => Begin(stage);
+    internal void EndForTest(string status, bool showExistingIssues = true) => End(status, showExistingIssues);
     private void WorkerProgress(string stage,int done,int total) => Application.Current.Dispatcher.BeginInvoke(new Action(()=>
     {RuntimeStatus=total>0?$"{stage} {done}/{total}":$"{stage} · 已发现 {done} 个 PDF";IsIndeterminate=total==0;RuntimeProgress=total>0?done*100d/total:0;Refresh();}));
     public void Report(Exception ex,string? path=null)
