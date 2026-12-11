@@ -108,6 +108,9 @@ public partial class App : Application
                 // 无票报销自检：乱序/空态防御（Review Focus 6）
                 var ni = Checks.NoInvoiceChecks.Run(() => new ViewModels.MainViewModel(true));
                 failures += ni.Failures; text += ni.Text;
+                // 无票拒收发票/客票截图：关键词判定 + 防御性降级 + 真实样本回归（样本/引擎缺失时 SKIP）
+                var ocr = await Checks.OcrFilterChecks.RunAsync(e.Args.Contains("--capture"));
+                failures += ocr.Failures; text += ocr.Text;
                 text += await Checks.TaxToolsChecks.RunAsync(e.Args.Contains("--capture"));
                 text += await Checks.TaxCodeChecks.RunAsync(e.Args.Contains("--capture"));
             }

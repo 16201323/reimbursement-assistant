@@ -3,7 +3,9 @@
     <OutputType>WinExe</OutputType>
     <StartupObject>Reimbursement.Desktop.Bootstrap</StartupObject>
     <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeAllContentForSelfExtract>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- 升到 windows10.0.19041.0：以进程内方式调用 Windows.Media.Ocr，实现无票页签拒收发票/铁路客票截图。
+         WinRT 投影（Microsoft.Windows.SDK.NET）随单文件自包含发布打进包，无独立 sidecar、无运行时重复。 -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
