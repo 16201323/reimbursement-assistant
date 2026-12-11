@@ -52,7 +52,8 @@ public sealed partial class MainViewModel
     public bool IsPurposeEmpty => !IsNoInvoice && !Invoices.Any(r => r.Purpose == ActivePurpose);
     public string BuyerColumnHeader => IsSubstitute ? "购买方" : "费用 / 购买方";
     public string ImportButtonText => IsNoInvoice ? "导入截图" : IsSubstitute ? "导入替票" : "导入发票";
-    public string ListTitle => IsNoInvoice ? "无票报销" : IsSubstitute ? "公司替票" : "月度报销";
+    // 列表标题栏页签显示名：与主界面 MainWindow.xaml 三个 Tab Header 保持一致（有票报销 / 替票 / 无票报销）
+    public string ListTitle => IsNoInvoice ? "无票报销" : IsSubstitute ? "替票" : "有票报销";
     public string CorrectionHint => IsSubstitute ? "公司替票仅识别失败时允许人工纠正；正常住宿替票不可修改。" : "异常票可纠正字段；正常住宿票可确认入住日期。历史票不可修改。";
     public decimal MonthlyAmount => Invoices.Where(r => r.IsIncluded && r.Purpose == InvoicePurposes.Monthly).Sum(r => r.Amount);
     public decimal SubstituteAmount => Invoices.Where(r => r.IsIncluded && r.Purpose == InvoicePurposes.Substitute).Sum(r => r.Amount);
@@ -82,10 +83,11 @@ public sealed partial class MainViewModel
             return string.Join("　｜　", parts);
         }
     }
+    // 导出前单侧空提醒：页签显示名与主界面一致（有票报销 / 替票）
     public string EmptySideWarning => TotalCount == 0 ? "" : !Invoices.Any(r => r.IsIncluded && r.Purpose == InvoicePurposes.Monthly)
-        ? "月度报销没有可导出的发票，请注意检查是否需要填写。确认无须填写后，可继续导出。"
+        ? "有票报销没有可导出的发票，请注意检查是否需要填写。确认无须填写后，可继续导出。"
         : !Invoices.Any(r => r.IsIncluded && r.Purpose == InvoicePurposes.Substitute)
-        ? "公司替票没有可导出的发票，请注意检查是否需要填写。确认无须填写后，可继续导出。" : "";
+        ? "替票没有可导出的发票，请注意检查是否需要填写。确认无须填写后，可继续导出。" : "";
     // 无票页签不显示发票列表：任何发票行在该页签下都不可见（无票列表由 Task 8 的独立 DataGrid 承载）
     private bool IsVisibleRow(InvoiceRow row) => !IsNoInvoice && row.Purpose == ActivePurpose && (IsSubstitute || Category == "全部" || row.Category == Category);
     // 由无票页签逻辑在集合/确认状态变化时调用，刷新无票合计与底部汇总

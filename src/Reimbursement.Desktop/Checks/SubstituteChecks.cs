@@ -23,13 +23,13 @@ internal static class SubstituteChecks
             vm.Year=int.Parse(hotel.Date[..4]);vm.Month=int.Parse(hotel.Date.Substring(5,2));
             await vm.ImportAsync([other.Path]);Assert(vm.SelectedCount==1,"月度票正常导入");var monthly=vm.SelectedInvoice;
             vm.ActivePurpose=InvoicePurposes.Substitute;
-            Assert(vm.SelectedInvoice==null&&vm.EmptySideWarning.Contains("公司替票"),"空替票页签清空共享预览并产生导出提醒");
+            Assert(vm.SelectedInvoice==null&&vm.EmptySideWarning.Contains("替票") && !vm.EmptySideWarning.Contains("公司替票"),"空替票页签清空共享预览并产生导出提醒");
             await vm.ImportAsync([hotel.Path]);
             Assert(vm.SelectedInvoice?.Purpose==InvoicePurposes.Substitute&&vm.SubstituteAmount==hotel.Amount,"替票导入保留用途并单独统计");
             Assert(!vm.CanCorrect,"正常住宿替票不可人工修改");
             await vm.BeginCorrectionAsync();Assert(!vm.IsCorrecting,"直接调用也不能打开正常住宿替票纠正");
             var sub=vm.SelectedInvoice;
-            vm.ClearSelection();Assert(vm.MonthlyAmount==other.Amount&&vm.SubstituteAmount==0&&vm.EmptySideWarning.Contains("公司替票"),"取消全选仅影响替票，按实际导出集合提醒");
+            vm.ClearSelection();Assert(vm.MonthlyAmount==other.Amount&&vm.SubstituteAmount==0&&vm.EmptySideWarning.Contains("替票") && !vm.EmptySideWarning.Contains("公司替票"),"取消全选仅影响替票，按实际导出集合提醒");
             vm.SelectAll();Assert(vm.EmptySideWarning==""&&vm.TotalAmount==hotel.Amount+other.Amount,"两侧有票无需空侧提醒且应发相加");
             await vm.ImportAsync([other.Path]);var duplicate=vm.Invoices.Last();
             Assert(duplicate.Status=="重复发票"&&!duplicate.IsIncluded,"月度与替票之间全局查重");
