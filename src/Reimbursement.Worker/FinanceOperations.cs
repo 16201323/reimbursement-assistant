@@ -308,9 +308,10 @@ internal static partial class WorkerOperations
             CheckCell(cNo, "总计", noInvoice);                                   // 无票合计
             CheckCell(cNo, "应付款", AmountMath.NoInvoicePayable(substitute, noInvoice)); // 无票应付
         }
-        // 8. 返回汇总；Target 给出人读摘要
+        // 8. 返回汇总；同时把提取结果（Files：分类 PDF+截图）与无票元数据（NoInvoicePayments：CW_NOPAY 回读）
+        //    一并返回，供 Desktop 一次 worker 往返拿全：列表张数、金额汇总、右侧截图明细匹配都依赖这两份数据。
         var summary = new FinanceSummary(invoiced, substitute, noInvoice, voidSub, total, discrepancies, screenshotIssues);
-        return new WorkerResult(Summary: summary, Target: $"汇总：总应付 {total:N2}，差异 {discrepancies.Count} 项，截图异常 {screenshotIssues.Count} 项");
+        return new WorkerResult(Files: files, NoInvoicePayments: meta, Summary: summary, Target: $"汇总：总应付 {total:N2}，差异 {discrepancies.Count} 项，截图异常 {screenshotIssues.Count} 项");
     }
 
     // ===== finance-recognize：批量识别 PDF =====

@@ -105,6 +105,48 @@ internal static class FinanceChecks
             throw new InvalidOperationException($"纯无票时有票/替票/作废替票应为 —：有票={noOnlyRow.InvoicedText} 替票={noOnlyRow.SubstituteText} 作废={noOnlyRow.VoidSubstituteText}");
         if (noOnlyRow.NoInvoiceText != N(100m) || noOnlyRow.TotalPayableText != N(100m))
             throw new InvalidOperationException($"纯无票无票/总应付文本不符：无票={noOnlyRow.NoInvoiceText} 总应付={noOnlyRow.TotalPayableText}");
+
+        // 4.2) Task 5：右侧标签页显隐 + 无票截图明细（合成数据，不依赖 worker）
+        // 形态合成行工厂：Source 标注 HasInvoiced/HasNoInvoice，可选提取文件与无票元数据
+        static FinanceReimbursementRow MorphRow(bool invoiced, bool noInvoice, List<DiscoveredFile>? files = null, List<NoInvoicePayment>? meta = null)
+            => new()
+            {
+                FileName = "m.xlsx", CanOperate = true, IsRecognized = true,
+                Source = new DiscoveredFile("m.xlsx", "m.xlsx", [], HasInvoiced: invoiced, HasNoInvoice: noInvoice),
+                ExtractedPdfs = files, NoInvoiceMeta = meta,
+            };
+        var fvm5 = new FinanceViewModel();
+        // 纯有票：只显示发票页签，截图明细为空
+        fvm5.SelectedReimbursement = MorphRow(true, false, [new DiscoveredFile("a.pdf", "m.xlsx", [], "H1", Kind: FinanceFileKinds.Invoice)]);
+        if (!fvm5.ShowInvoiceTab || fvm5.ShowShotTab || fvm5.ShowBothTabs) throw new InvalidOperationException("纯有票应只显示发票页签");
+        if (fvm5.Shots.Count != 0) throw new InvalidOperationException("纯有票截图明细应为空");
+        // 纯无票：2 张截图 hash 均匹配 → 只显示截图页签，明细 2 行且首行已验证
+        var shotsNo = new List<DiscoveredFile>
+        {
+            new("s1.png", "m.xlsx", [], "SHOT1", Kind: FinanceFileKinds.Shot),
+            new("s2.png", "m.xlsx", [], "SHOT2", Kind: FinanceFileKinds.Shot),
+        };
+        var metaNo = new List<NoInvoicePayment>
+        {
+            new("s1.png", "SHOT1", "2026-07-01", "差旅费", 60m, true),
+            new("s2.png", "SHOT2", "2026-07-02", "办公费", 40m, true),
+        };
+        fvm5.SelectedReimbursement = MorphRow(false, true, shotsNo, metaNo);
+        if (fvm5.ShowInvoiceTab || !fvm5.ShowShotTab || fvm5.ShowBothTabs) throw new InvalidOperationException("纯无票应只显示截图页签");
+        if (fvm5.Shots.Count != 2) throw new InvalidOperationException($"纯无票截图明细应为 2 行，实际 {fvm5.Shots.Count}");
+        if (fvm5.Shots[0].Status != "已验证" || fvm5.Shots[0].AmountText != 60m.ToString("N2"))
+            throw new InvalidOperationException($"纯无票首行截图状态/金额不符：{fvm5.Shots[0].Status} {fvm5.Shots[0].AmountText}");
+        // 两者都有：1 PDF + 1 截图，截图 hash 与 meta 不匹配 → 双页签，截图标记异常
+        var bothFiles = new List<DiscoveredFile>
+        {
+            new("a.pdf", "m.xlsx", [], "H1", Kind: FinanceFileKinds.Invoice),
+            new("s1.png", "m.xlsx", [], "SHOT1", Kind: FinanceFileKinds.Shot),
+        };
+        var bothMeta = new List<NoInvoicePayment> { new("s1.png", "HASH-X", "2026-07-03", "餐饮费", 88m, true) };
+        fvm5.SelectedReimbursement = MorphRow(true, true, bothFiles, bothMeta);
+        if (!fvm5.ShowBothTabs) throw new InvalidOperationException("两者都有时应显示双页签");
+        if (fvm5.Shots.Count != 1 || fvm5.Shots[0].Status != "截图异常" || !fvm5.Shots[0].IsSuspicious)
+            throw new InvalidOperationException($"截图 hash 不匹配应标记截图异常：{fvm5.Shots[0].Status}");
         if (capture)
         {
             var fvm = (FinanceViewModel)finance.DataContext;

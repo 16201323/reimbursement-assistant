@@ -30,8 +30,15 @@ public sealed class FinanceViewModel : ObservableObject
 
     public ObservableCollection<FinanceReimbursementRow> Reimbursements { get; } = [];
     public ObservableCollection<FinanceInvoiceRow> Invoices { get; } = [];
+    public ObservableCollection<FinanceShotRow> Shots { get; } = [];       // Task 5：无票截图明细（右侧截图页签）
     public int ReimbursementCount => Reimbursements.Count;
     public bool DetailEmpty => Invoices.Count == 0;
+    // Task 5：右侧标签页显隐，由选中行形态决定（scan 阶段 Source 已标注 HasInvoiced/HasNoInvoice）
+    public bool ShowInvoiceTab => SelectedReimbursement?.HasInvoiced ?? false;
+    public bool ShowShotTab => SelectedReimbursement?.HasNoInvoice ?? false;
+    public bool ShowBothTabs => ShowInvoiceTab && ShowShotTab;
+    // 右侧空状态：仅无选中行（或选中行无任何明细形态）时显示，避免纯无票单误显示「暂无发票」
+    public bool DetailPanelEmpty => SelectedReimbursement is null || (!ShowInvoiceTab && !ShowShotTab);
     public string? SelectedReimbursementName => SelectedReimbursement?.FileName;
 
     public FinanceViewModel(Window? dialogOwner = null)
@@ -51,6 +58,7 @@ public sealed class FinanceViewModel : ObservableObject
         PreviewInvoiceCommand = new RelayCommand(p => PreviewRequested?.Invoke(p as FinanceInvoiceRow));
         ExportInvoiceCommand = new RelayCommand(async p => await SafeCommandAsync(() => PickAndExportInvoiceAsync(p as FinanceInvoiceRow)), p => !IsBusy && p is FinanceInvoiceRow { CanPreview: true });
         PrintInvoiceCommand = new RelayCommand(p => { if (p is FinanceInvoiceRow row) InvoicePrintRequested?.Invoke(row); }, p => !IsBusy && p is FinanceInvoiceRow { CanPreview: true });
+        PreviewShotCommand = new RelayCommand(p => ShotPreviewRequested?.Invoke(p as FinanceShotRow), p => !IsBusy && p is FinanceShotRow { CanPreview: true });
         CancelCommand = new RelayCommand(_ => _operation?.Cancel(), _ => IsBusy);
         Reimbursements.CollectionChanged += (_, e) =>
         {
@@ -81,11 +89,13 @@ public sealed class FinanceViewModel : ObservableObject
     public RelayCommand PreviewInvoiceCommand { get; }
     public RelayCommand ExportInvoiceCommand { get; }
     public RelayCommand PrintInvoiceCommand { get; }
+    public RelayCommand PreviewShotCommand { get; }   // Task 5：预览单张无票截图
     public RelayCommand CancelCommand { get; }
 
     public event Action<FinanceInvoiceRow?>? PreviewRequested;
     public event Action<List<FinanceReimbursementRow>>? PrintDialogRequested;
     public event Action<FinanceInvoiceRow>? InvoicePrintRequested;
+    public event Action<FinanceShotRow>? ShotPreviewRequested;   // Task 5：截图预览请求（窗口层订阅弹图片预览）
     public event Action<string>? WarningRequested;
 
     // ===== 状态 =====
@@ -247,6 +257,7 @@ public sealed class FinanceViewModel : ObservableObject
             row.PdfCount = row.ExtractedPdfs.Count(f => f.Kind != FinanceFileKinds.Shot);
             row.ShotCount = row.ExtractedPdfs.Count(f => f.Kind == FinanceFileKinds.Shot);
             row.Summary = result.Summary;
+            row.NoInvoiceMeta = result.NoInvoicePayments;   // 无票元数据（供右侧截图明细匹配）
             TotalPdfCount = Reimbursements.Sum(r => r.PdfCount); RefreshSelection();
         }
         catch (OperationCanceledException) { throw; }
@@ -280,12 +291,33 @@ public sealed class FinanceViewModel : ObservableObject
     }
 
     // ===== 右侧明细表 =====
+    // 选中行切换时调用：按形态刷新标签页显隐，填充发票明细（识别后）与无票截图明细（提取后）。
     private void LoadDetail(FinanceReimbursementRow? row)
     {
         Invoices.Clear();
+        Shots.Clear();
+        // 标签页显隐随选中行形态切换（纯有票 / 纯无票 / 两者都有）；row 为 null 时全部隐藏
+        Notify(nameof(ShowInvoiceTab)); Notify(nameof(ShowShotTab)); Notify(nameof(ShowBothTabs)); Notify(nameof(DetailPanelEmpty));
+        if (row is null) return;
+        // 无票截图明细：提取后（NoInvoiceMeta + ExtractedPdfs）即可填充，无需等识别完成
+        if (row.HasNoInvoice && row.NoInvoiceMeta is { Count: > 0 })
+        {
+            var shots = row.ExtractedPdfs?.Where(f => f.Kind == FinanceFileKinds.Shot).ToList() ?? [];
+            int sIdx = 0;
+            foreach (var meta in row.NoInvoiceMeta)
+            {
+                sIdx++;
+                // 按 Sha256 匹配提取到的截图（忽略大小写）；匹配不到 → FinanceShotRow.From 标记为「截图异常」
+                var shot = !string.IsNullOrEmpty(meta.Sha256)
+                    ? shots.FirstOrDefault(s => string.Equals(s.Sha256, meta.Sha256, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                Shots.Add(FinanceShotRow.From(sIdx, meta, shot));
+            }
+        }
+        // 发票明细：仅识别后填充；过滤 Kind=Shot 截图，避免截图混入发票列表（Task 2 引入截图后的修正）
         if (row is not { IsRecognized: true, ExtractedPdfs: not null }) return;
-        var idx = 0;
-        foreach (var pdf in row.ExtractedPdfs)
+        int idx = 0;
+        foreach (var pdf in row.ExtractedPdfs.Where(f => f.Kind != FinanceFileKinds.Shot))
         {
             idx++;
             var inv = row.RecognizedInvoices?.FirstOrDefault(i => string.Equals(i.Path, pdf.Path, StringComparison.OrdinalIgnoreCase));
@@ -502,6 +534,8 @@ public sealed class FinanceReimbursementRow : ObservableObject
     public string VoidSubstituteText => _summary?.VoidSubstitute is > 0 ? _summary.VoidSubstitute.ToString("N2") : "—";
     public string TotalPayableText => _summary is not null ? _summary.TotalPayable.ToString("N2") : "—";
     public List<DiscoveredFile>? ExtractedPdfs { get; set; }
+    // Task 5：未开票 sheet 的无票付款元数据（CW_NOPAY JSON 回读，来自 finance-summarize），供右侧截图明细按 Sha256 匹配
+    public List<NoInvoicePayment>? NoInvoiceMeta { get; set; }
     public List<Invoice>? RecognizedInvoices { get; set; }
     public List<ImportProblem>? RecognizeErrors { get; set; }
 }
@@ -553,4 +587,41 @@ public sealed class FinanceInvoiceRow : ObservableObject
         TaxRate = "—", TaxAmountText = "—", AmountText = "—", IssueDate = "—",
         Status = "未识别", StatusColor = "#B1C1CF", PdfPath = origin,
     };
+}
+
+// ===== Task 5：右侧「无票截图明细」行 =====
+// 数据来源：未开票 sheet 的 CW_NOPAY 元数据（NoInvoicePayment）按 Sha256 匹配提取到的截图（DiscoveredFile, Kind=Shot）。
+// 状态规则：meta 记录的 Sha256 能在提取截图中找到 → 已验证（绿）；找不到/被替换/无记录 → 截图异常（红）。
+public sealed class FinanceShotRow : ObservableObject
+{
+    public int Index { get; init; }
+    public string Date { get; init; } = "—";          // 付款日期（来自 meta）
+    public string Category { get; init; } = "—";       // 费用类别（来自 meta）
+    public string AmountText { get; init; } = "—";     // 金额（来自 meta，按当前文化格式化）
+    public string Status { get; init; } = "";          // 已验证 / 截图异常
+    public string StatusColor { get; init; } = "#B1C1CF";
+    public string? ImagePath { get; init; }            // 提取截图的缓存路径（匹配到时非空）
+    public string Sha256 { get; init; } = "";          // meta 记录的截图 hash（防篡改比对依据）
+    public bool IsSuspicious { get; init; }            // 截图异常标记（驱动列表高亮）
+    public bool CanPreview => !string.IsNullOrEmpty(ImagePath) && File.Exists(ImagePath);
+
+    // 工厂：meta 一条 + 匹配到的截图文件（未匹配传 null）
+    public static FinanceShotRow From(int index, NoInvoicePayment meta, DiscoveredFile? shot)
+    {
+        bool hashMatch = shot is not null
+            && !string.IsNullOrEmpty(meta.Sha256)
+            && string.Equals(meta.Sha256, shot.Sha256, StringComparison.OrdinalIgnoreCase);
+        return new FinanceShotRow
+        {
+            Index = index,
+            Date = string.IsNullOrEmpty(meta.Date) ? "—" : meta.Date,
+            Category = string.IsNullOrEmpty(meta.Category) ? "—" : meta.Category,
+            AmountText = meta.Amount.ToString("N2"),
+            Sha256 = meta.Sha256 ?? "",
+            ImagePath = shot?.Path,
+            Status = hashMatch ? "已验证" : "截图异常",
+            StatusColor = hashMatch ? "#6AD4CE" : "#D9534F",
+            IsSuspicious = !hashMatch,
+        };
+    }
 }
