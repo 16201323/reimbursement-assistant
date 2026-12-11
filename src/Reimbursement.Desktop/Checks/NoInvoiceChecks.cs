@@ -1,6 +1,10 @@
 using System.Reflection;
 using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Reimbursement.Desktop.Models;
 using Reimbursement.Desktop.ViewModels;
 
@@ -180,6 +184,8 @@ internal static class NoInvoiceChecks
             r.Date = DateTime.MinValue; Expect(!r.IsReadyToConfirm, "未填日期应判定未就绪");
             r.Date = new DateTime(2026, 1, 2); Expect(r.IsReadyToConfirm, "填日期后应就绪");
             r.Category = "   "; Expect(!r.IsReadyToConfirm, "类别空白应判定未就绪");
+            Expect(r.Category is null, "空白类别应归一为 null（让 ComboBox 清空，避免残留上一行选中值）");
+            r.Category = ""; Expect(r.Category is null, "空串类别应归一为 null");
             r.Category = "住宿费"; Expect(r.IsReadyToConfirm, "补类别后应就绪");
         });
 
@@ -196,6 +202,79 @@ internal static class NoInvoiceChecks
             prop.SetValue(vm, new BitmapImage());
             vm.ActivePurpose = InvoicePurposes.NoInvoice;    // 切回无票，无真实截图时预览应收敛为空
             Expect(vm.PreviewImage == null, "切回无票未收敛预览");
+        });
+
+        Check("预览 ComboBox 选类别后回写落库并启用确认（真实绑定链路，防回归）", () =>
+        {
+            var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            // 模拟导入：OCR 未命中关键词 → 类别留空（与 Runtime.cs 建行逻辑一致），员工需手动在预览选类别
+            var row = new NoInvoiceRow
+            {
+                Sha256 = Guid.NewGuid().ToString("N"), StoredPath = "", Origin = "t.png",
+                Date = new DateTime(2026, 12, 9), Category = null, Amount = 45m, Note = "建设银行储蓄卡(9949)"
+            };
+            vm.NoInvoicePayments.Add(row);
+            vm.SelectedNoInvoice = row;
+            Expect(ReferenceEquals(vm.SelectedNoInvoice, row), "前置：未选中目标行");
+            Expect(string.IsNullOrEmpty(row.Category) && !row.IsReadyToConfirm, "前置：类别应留空且未就绪");
+
+            // 构造与 MainWindow.xaml 等价的真实绑定：DataGrid 展示行 + ComboBox 编辑 SelectedNoInvoice.Category
+            var grid = new DataGrid { ItemsSource = vm.VisibleNoInvoicePayments, AutoGenerateColumns = false, IsReadOnly = true, SelectionMode = DataGridSelectionMode.Single };
+            grid.SetBinding(DataGrid.SelectedItemProperty, new Binding("SelectedNoInvoice") { Mode = BindingMode.TwoWay });
+            grid.Columns.Add(new DataGridTextColumn { Header = "类别", Binding = new Binding("Category"), Width = 100 });
+            var combo = new ComboBox { ItemsSource = vm.NoInvoiceCategories };
+            combo.SetBinding(ComboBox.SelectedItemProperty, new Binding("SelectedNoInvoice.Category") { Mode = BindingMode.TwoWay });
+            var window = new Window { DataContext = vm, Width = 640, Height = 420, Content = new StackPanel { Children = { grid, combo } } };
+            window.Show(); window.Measure(new Size(640, 420)); window.Arrange(new Rect(0, 0, 640, 420)); window.UpdateLayout();
+            // 泵送分发器：让绑定回写与 OnNoInvoiceChanged 内的重入刷新全部完成，再断言真实落库结果
+            void Pump() { var frame = new DispatcherFrame(); Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false)); Dispatcher.PushFrame(frame); }
+            try
+            {
+                Pump();
+                Expect(ReferenceEquals(vm.SelectedNoInvoice, row), "布局/刷新后选中行丢失");
+                // 模拟用户在 ComboBox 下拉中选「其他费用」——触发 TwoWay 回写
+                combo.SelectedItem = "其他费用";
+                Pump();
+                Expect(row.Category == "其他费用", $"选完类别未落库（绑定回写被打断），实际：[{row.Category}]");
+                Expect(row.IsReadyToConfirm, "类别落库后行应就绪（日期/金额已齐）");
+                Expect(vm.ConfirmNoInvoiceCommand.CanExecute(null), "类别落库后确认按钮应可用");
+            }
+            finally { window.Close(); }
+        });
+
+        Check("多行切换：切到空类别行不得被旧类别污染，且随后选类别正常落库", () =>
+        {
+            var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            // 模仿截图：前两行已有类别（已确认），第三行 OCR 未命中 → 类别留空待确认
+            var rowA = new NoInvoiceRow { Sha256 = Guid.NewGuid().ToString("N"), Origin = "a.png", Date = new DateTime(2026, 11, 9), Category = "交通票据", Amount = 300m, Confirmed = true };
+            var rowB = new NoInvoiceRow { Sha256 = Guid.NewGuid().ToString("N"), Origin = "b.png", Date = new DateTime(2026, 11, 20), Category = "其他费用", Amount = 700m, Confirmed = true };
+            var rowC = new NoInvoiceRow { Sha256 = Guid.NewGuid().ToString("N"), Origin = "c.png", Date = new DateTime(2026, 12, 9), Category = null, Amount = 45m, Note = "建设银行储蓄卡(9949)" };
+            vm.NoInvoicePayments.Add(rowA); vm.NoInvoicePayments.Add(rowB); vm.NoInvoicePayments.Add(rowC);
+
+            var grid = new DataGrid { ItemsSource = vm.VisibleNoInvoicePayments, AutoGenerateColumns = false, IsReadOnly = true, SelectionMode = DataGridSelectionMode.Single };
+            grid.SetBinding(DataGrid.SelectedItemProperty, new Binding("SelectedNoInvoice") { Mode = BindingMode.TwoWay });
+            grid.Columns.Add(new DataGridTextColumn { Header = "类别", Binding = new Binding("Category"), Width = 100 });
+            var combo = new ComboBox { ItemsSource = vm.NoInvoiceCategories };
+            combo.SetBinding(ComboBox.SelectedItemProperty, new Binding("SelectedNoInvoice.Category") { Mode = BindingMode.TwoWay });
+            var window = new Window { DataContext = vm, Width = 640, Height = 420, Content = new StackPanel { Children = { grid, combo } } };
+            window.Show(); window.Measure(new Size(640, 420)); window.Arrange(new Rect(0, 0, 640, 420)); window.UpdateLayout();
+            void Pump() { var frame = new DispatcherFrame(); Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false)); Dispatcher.PushFrame(frame); }
+            try
+            {
+                vm.SelectedNoInvoice = rowA; Pump();
+                Expect(Equals(combo.SelectedItem, "交通票据"), "选中交通票据行后 ComboBox 未显示交通票据");
+                // 切到空类别行：ComboBox 不得把残留的「交通票据」TwoWay 回写污染 rowC
+                vm.SelectedNoInvoice = rowC; Pump();
+                Expect(string.IsNullOrEmpty(rowC.Category), $"切到空类别行后被旧类别污染，实际：[{rowC.Category}]");
+                Expect(ReferenceEquals(vm.SelectedNoInvoice, rowC), "切换后选中行不是 rowC");
+                // ComboBox 显示必须随选中行刷新：切到空类别行后不得残留上一行的「交通票据」（否则误导用户以为已填）
+                Expect(combo.SelectedItem is null || Equals(combo.SelectedItem, ""), $"切到空类别行后 ComboBox 残留旧值未清空：[{combo.SelectedItem}]");
+                // 此时再为 rowC 选「其他费用」应正常落库并启用确认
+                combo.SelectedItem = "其他费用"; Pump();
+                Expect(rowC.Category == "其他费用", $"为 rowC 选类别未落库，实际：[{rowC.Category}]");
+                Expect(rowC.IsReadyToConfirm && vm.ConfirmNoInvoiceCommand.CanExecute(null), "rowC 选完类别应就绪且可确认");
+            }
+            finally { window.Close(); }
         });
 
         return (failures, output.ToString());

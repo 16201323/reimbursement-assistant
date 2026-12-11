@@ -104,7 +104,8 @@ public sealed partial class MainViewModel
     // 供导出（Task 9）与历史回写（Task 10）使用：仅取已确认记录，映射为契约 NoInvoicePayment
     public List<NoInvoicePayment> BuildNoInvoicePayments()
         => NoInvoicePayments.Where(r => r.Confirmed)
-            .Select(r => new NoInvoicePayment(r.StoredPath, r.Sha256, r.Date.ToString("yyyy-MM-dd"), r.Category, r.Amount, true, r.Origin, string.IsNullOrEmpty(r.Note) ? null : r.Note))
+            // 已确认行的类别必然有效（确认门控 IsReadyToConfirm 要求类别非空），故此处可安全断言非 null
+            .Select(r => new NoInvoicePayment(r.StoredPath, r.Sha256, r.Date.ToString("yyyy-MM-dd"), r.Category!, r.Amount, true, r.Origin, string.IsNullOrEmpty(r.Note) ? null : r.Note))
             .ToList();
     // 供历史回读恢复（Task 10）使用：用契约记录重建行，默认已确认
     public void LoadNoInvoicePayments(IEnumerable<NoInvoicePayment>? payments)

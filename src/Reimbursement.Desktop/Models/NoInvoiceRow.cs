@@ -14,8 +14,11 @@ public sealed class NoInvoiceRow : ObservableObject
     public string Origin { get; init; } = "";        // 原始来源名（导入时的文件名/压缩包内路径）
     private DateTime _date;
     public DateTime Date { get => _date; set { if (Set(ref _date, value)) OnAnyChanged(); } }
-    private string _category = "交通票据";
-    public string Category { get => _category; set { if (Set(ref _category, value)) OnAnyChanged(); } }
+    // 费用类别：未选时用 null（而非空串）。WPF ComboBox 对 null 认作「无选中」会清空显示；
+    // 但对不在 ItemsSource 里的空串却会残留上一行的选中值，造成「预览显示已选、实际行未填」的错觉。
+    // 导入时 OCR 未命中关键词得到空串，这里统一归一为 null，让 ComboBox 正确清空。
+    private string? _category = "交通票据";
+    public string? Category { get => _category; set { var v = string.IsNullOrWhiteSpace(value) ? null : value; if (Set(ref _category, v)) OnAnyChanged(); } }
     private decimal _amount;
     public decimal Amount { get => _amount; set { if (Set(ref _amount, Math.Max(0m, value))) OnAnyChanged(); } }
     private bool _confirmed;
