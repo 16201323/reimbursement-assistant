@@ -22,8 +22,9 @@ internal static class StateChecks
         Check("处理中禁用导出与月份", () => { dynamic vm = create(); vm.LoadScenario("处理中"); Expect(!vm.CanExport && !vm.CanChangeMonth, "处理中可导出或改月"); });
         Check("取消先进入结算态", () => { dynamic vm = create(); vm.LoadScenario("处理中"); vm.CancelProcessing(); Expect(vm.IsBusy && !vm.CanExport, "取消立即允许导出"); vm.Tick(); Expect(!vm.IsBusy, "未完成取消结算"); });
         Check("空任务允许改月且不能导出", () => { dynamic vm = create(); vm.LoadScenario("空列表"); Expect(vm.CanChangeMonth && !vm.CanExport, "空任务状态错误"); });
-        Check("追加保留历史且金额分离", () => { dynamic vm = create(); vm.LoadScenario("追加模式"); var historical = vm.HistoryAmount; vm.SelectedInvoice = vm.Invoices[0]; vm.RemoveSelected(); Expect(vm.HistoryAmount == historical && !vm.CanChangeMonth, "历史内容被删除或月份解锁"); });
-        Check("取消全选不改变历史票", () => { dynamic vm = create(); vm.LoadScenario("追加模式"); vm.ClearSelection(); Expect(vm.HistoryCount == 2 && vm.TotalAmount == vm.HistoryAmount, "取消全选移除了历史"); });
+        // 方案A：历史票与普通票行为一致，可移除、可取消勾选、可重识别；仅月份/公司仍因追加模式锁定。
+        Check("追加模式可移除历史行且月份仍锁定", () => { dynamic vm = create(); vm.LoadScenario("追加模式"); int before = vm.Invoices.Count; vm.SelectedInvoice = vm.Invoices[0]; vm.RemoveSelected(); Expect(vm.Invoices.Count == before - 1 && vm.HistoryCount == 1 && !vm.CanChangeMonth, "历史行未移除或月份解锁"); });
+        Check("追加模式取消全选清空全部勾选", () => { dynamic vm = create(); vm.LoadScenario("追加模式"); vm.ClearSelection(); Expect(vm.SelectedCount == 0 && vm.TotalAmount == 0 && vm.HistoryCount == 2, "取消全选未清空或历史标记丢失"); });
         Check("下载不阻塞报销导出", () => { dynamic vm = create(); vm.Update.Check("发现新版"); vm.Update.Tick(); vm.Update.BeginDownload(); Expect(vm.CanExport && vm.Update.IsDownloading, "更新阻塞报销"); });
         Check("稍后更新在本次会话不重复提示", () => { dynamic vm = create(); vm.Update.Check("发现新版"); vm.Update.Tick(); vm.Update.Later(); vm.Update.Check("发现新版", false); vm.Update.Tick(); Expect(!vm.Update.ShowBanner, "重复提醒"); });
         Check("检查失败不得显示最新且不阻塞报销", () => { dynamic vm = create(); vm.Update.Check("检查失败"); vm.Update.Tick(); Expect(vm.Update.StatusText.Contains("未能") && vm.CanExport, "检查失败状态错误"); });
@@ -39,9 +40,9 @@ internal static class StateChecks
             Expect(asked==target&&vm.Invoices.Count==count&&vm.SelectedInvoice==before,"未确认已移除或改选");
             vm.RemoveInvoice(target);Expect(vm.Invoices.Count==count-1&&!vm.Invoices.Contains(target),"确认后没有移除指定行");
         });
-        Check("行重识别覆盖普通票且历史行操作禁用", () => {
+        Check("行重识别与移除对历史行同样可用", () => {
             var vm=(ViewModels.MainViewModel)create();Expect(vm.RetryCommand.CanExecute(vm.Invoices[0]),"普通票没有行重识别");vm.LoadScenario("追加模式");
-            var row=vm.Invoices.First(i=>i.IsHistorical);Expect(!vm.RetryCommand.CanExecute(row)&&!vm.RemoveCommand.CanExecute(row),"历史票可重识别或移除");
+            var row=vm.Invoices.First(i=>i.IsHistorical);Expect(vm.RetryCommand.CanExecute(row)&&vm.RemoveCommand.CanExecute(row),"历史票不可重识别或移除");
         });
         Check("取消只改变当前类别", () => { var vm=(ViewModels.MainViewModel)create(); var other=vm.Invoices.Where(r=>r.Category!="住宿费").Select(r=>r.IsIncluded).ToArray(); vm.Category="住宿费"; vm.ClearSelection(); Expect(vm.Invoices.Where(r=>r.Category!="住宿费").Select(r=>r.IsIncluded).SequenceEqual(other),"其他类别选择被改变"); });
         Check("任务启动后公司与月份固定", () => { dynamic vm=create(); vm.LoadScenario("空列表"); vm.LockTask(); Expect(!vm.CanChangeCompany&&!vm.CanChangeMonth,"启动后仍可修改任务"); });

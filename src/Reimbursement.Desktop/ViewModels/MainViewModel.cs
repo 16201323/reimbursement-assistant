@@ -43,21 +43,22 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasInvoice => SelectedInvoice is not null;
     public bool CanChangeMonth => !_taskLocked && !IsBusy && !IsCorrecting && !IsAppend && (IsEmpty || Invoices.All(i => i.Status == "非本月"));
     public string MonthHint => CanChangeMonth ? "导入前可选择报销月份" : IsAppend ? "月份来自历史报销单，始终锁定" : "已导入，月份锁定";
-    public int SelectedCount => Invoices.Count(i => !i.IsHistorical && i.IsIncluded);
-    public decimal SelectedAmount => Invoices.Where(i => !i.IsHistorical && i.IsIncluded).Sum(i => i.Amount);
+    // 方案A：统计不再区分历史/本次——历史票与普通票同等计入已选与合计。
+    public int SelectedCount => Invoices.Count(i => i.IsIncluded);
+    public decimal SelectedAmount => Invoices.Where(i => i.IsIncluded).Sum(i => i.Amount);
     public int HistoryCount => Invoices.Count(i => i.IsHistorical);
     public decimal HistoryAmount => Invoices.Where(i => i.IsHistorical).Sum(i => i.Amount);
-    public decimal TotalAmount => HistoryAmount + SelectedAmount;
-    public int TotalCount => HistoryCount + SelectedCount;
-    public int EligibleCount => Invoices.Count(i => i.IsEligible || i.IsHistorical);
+    public decimal TotalAmount => Invoices.Where(i => i.IsIncluded).Sum(i => i.Amount);
+    public int TotalCount => Invoices.Count(i => i.IsIncluded);
+    public int EligibleCount => Invoices.Count(i => i.IsEligible);
     public int ExcludedCount => Invoices.Count(i => !i.IsIncluded);
-    public int ProblemCount => Invoices.Count(i => !i.IsHistorical && !i.IsEligible);
+    public int ProblemCount => Invoices.Count(i => !i.IsEligible);
     public string VisibleCountText => $"显示 {VisibleInvoices.Cast<object>().Count()} / {Invoices.Count(r => r.Purpose == ActivePurpose)} 张";
     // 异常入口角标：数量用于主界面「异常详情」按钮上的红色徽章，>0 时显示
     public int IssueCount => Issues.Count;
     public bool HasIssues => Issues.Count > 0;
     public string TotalText => $"¥{TotalAmount:N2}";
-    public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可报销 {EligibleCount} 张　 未选择 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未选择 {ExcludedCount} 张";
+    public string SummaryText => $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未选择 {ExcludedCount} 张";
     public string TotalLabel => $"应发金额 · {TotalCount} 张";
     private bool _taskLocked;
     public void LockTask() { _taskLocked=true; Refresh(); }
@@ -71,7 +72,7 @@ public sealed partial class MainViewModel : ObservableObject
     // 有票已选 或 无票已纳入 任一满足即可导出；空状态（两者皆无）禁用导出按钮，防御空导出
     public bool CanExport => !IsBusy && !IsCorrecting && (TotalCount > 0 || IncludedNoInvoiceCount > 0);
     public bool CanImport => !IsBusy && !IsCorrecting;
-    public bool CanRemove => !IsBusy && !IsCorrecting && SelectedInvoice is { IsHistorical: false };
+    public bool CanRemove => !IsBusy && !IsCorrecting && SelectedInvoice is not null;
     public bool HasUnexportedContent => !_exported && !IsEmpty;
     public bool CanInstallUpdate => Update.IsReady && !IsBusy && !IsPreviewBusy && !HasUnexportedContent;
     public string InstallHint => !Update.IsReady ? "下载安装包并校验通过后才可安装。" : IsBusy ? "正在处理任务；更新已保留，处理结束后再安装。" : HasUnexportedContent ? "还有未导出的任务内容；请先导出当前任务，或移除未导出的票据，再主动安装。" : "可以安装，下一步将再次确认退出并更新。";
@@ -112,7 +113,7 @@ public sealed partial class MainViewModel : ObservableObject
         AppendCommand = new(_ => { if(IsDemo)LoadScenario("追加模式");else AppendRequested?.Invoke(); }, _ => !IsBusy && !IsCorrecting);
         SelectAllCommand = new(_ => SelectAll(), _ => !IsBusy && !IsEmpty);
         ClearCommand = new(_ => ClearSelection(), _ => !IsBusy && !IsEmpty);
-        RemoveCommand = new(p => { var row=p as InvoiceRow??SelectedInvoice; if(row!=null)RemoveConfirmationRequested?.Invoke(row); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow??SelectedInvoice) is { IsHistorical:false } row && Invoices.Contains(row));
+        RemoveCommand = new(p => { var row=p as InvoiceRow??SelectedInvoice; if(row!=null)RemoveConfirmationRequested?.Invoke(row); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow??SelectedInvoice) is { } row && Invoices.Contains(row));
         RetryCommand = new(p => { if(IsDemo)RetryInvoice(p as InvoiceRow ?? SelectedInvoice);else _=RetryRealAsync(p as InvoiceRow ?? SelectedInvoice); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow ?? SelectedInvoice) is { CanRetry: true });
         CancelCommand = new(_ => CancelProcessing(), _ => IsBusy && !_cancelling);
         // 主按钮无参默认导出全部；下拉项通过 CommandParameter 传入 invoiced/uninvoiced/all
@@ -144,7 +145,7 @@ public sealed partial class MainViewModel : ObservableObject
     public void SelectAll() { foreach (var row in Invoices.Where(IsVisibleRow)) row.IsIncluded = true; Refresh(); }
     public void ClearSelection() { foreach (var row in Invoices.Where(IsVisibleRow)) row.IsIncluded = false; Refresh(); }
     public event Action<InvoiceRow>? RemoveConfirmationRequested;
-    public void RemoveInvoice(InvoiceRow row) { if(!IsBusy&&!row.IsHistorical&&Invoices.Contains(row)){SelectedInvoice=row;RemoveSelected();} }
+    public void RemoveInvoice(InvoiceRow row) { if(!IsBusy&&Invoices.Contains(row)){SelectedInvoice=row;RemoveSelected();} }
     public void RemoveSelected()
     {
         if (!CanRemove || SelectedInvoice is not { } row) return;

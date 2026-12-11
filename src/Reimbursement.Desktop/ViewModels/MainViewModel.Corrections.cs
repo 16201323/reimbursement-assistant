@@ -13,7 +13,7 @@ public sealed partial class MainViewModel
     private InvoiceRow? _editingInvoice;
     public InvoiceCorrectionForm? CorrectionForm { get; private set; }
     public bool IsCorrecting => CorrectionForm != null;
-    public bool CanCorrect => !IsBusy && !IsDemo && SelectedInvoice is { IsHistorical: false, OriginalPath: not null } row
+    public bool CanCorrect => !IsBusy && !IsDemo && SelectedInvoice is { OriginalPath: not null } row
         && !row.IsDuplicate && row.Status != "含多张发票" && (row.Purpose == InvoicePurposes.Substitute ? row.Status == "识别失败" : row.Data == null || row.Data.Correction != null || row.IsBlocked || row.Category == "住宿费");
 
     public async Task BeginCorrectionAsync()

@@ -125,7 +125,7 @@ public sealed partial class MainViewModel
             var reason=status switch{"重复发票"=>DuplicateReason(row.FirstRowId!),"非本月"=>$"归属月份 {invoice.Date[..7]}，当前任务 {MonthKey}","抬头不符"=>"购买方与当前公司不一致","税号不符"=>"购买方税号与当前公司不一致","可报销"=>"可报销本次报销；未进行联网真伪查验。",_=>status};
             if (invoice.Correction != null) reason = "人工纠正记录已应用。" + reason;
             row.SetState(status,reason);
-            if(row.IsHistorical&&status!="可报销")throw new InvalidDataException("历史附件校验失败："+reason);
+            // 方案A：历史票校验异常时不再抛错中断，而是按正常状态显示（异常行可被取消选择/移除）。
         }
         VisibleInvoices.SortDescriptions.Clear();VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Date),System.ComponentModel.ListSortDirection.Ascending));VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Category),System.ComponentModel.ListSortDirection.Ascending));
         // 重判无票记录的月份归属：改月/改公司后，跨月行自动取消纳入、不计入合计与导出（与导入注入同口径；确认态不受影响）
@@ -270,7 +270,7 @@ public sealed partial class MainViewModel
     }
     private async Task RetryRealAsync(InvoiceRow? row)
     {
-        if(IsBusy||IsCorrecting||row?.OriginalPath==null||row.IsHistorical)return;var wasIncluded=row.IsIncluded;var wasEligible=row.IsEligible;Begin("重新识别一张发票");row.SetRetrying(true);
+        if(IsBusy||IsCorrecting||row?.OriginalPath==null)return;var wasIncluded=row.IsIncluded;var wasEligible=row.IsEligible;Begin("重新识别一张发票");row.SetRetrying(true);
         try
         {
             var result=await _worker.RunAsync(new("parse",_taskDirectory,Inputs:[row.Source],File:row.OriginalPath),_operation!.Token);

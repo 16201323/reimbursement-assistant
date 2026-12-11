@@ -13,7 +13,8 @@ public static class DemoData
             DateSource = category == "住宿费" ? "入住日期" : category == "交通票据" ? "乘车日期" : "开票日期回退",
             Status = status, Pages = pages, IsHistorical = history,
             Source = file.Contains("停车") ? "演示导入 / 十二月票据.zip → 车辆.zip → " + file : "演示导入 / " + file,
-            Explanation = history ? "历史附件保留，不参与本次勾选与移除。" : status switch
+            // 方案A：历史恢复行与普通行同等对待——默认选中，可正常取消选择、移除或重新识别。
+            Explanation = history ? "从历史报销单恢复，默认选中；可正常取消选择、移除或重新识别。" : status switch
             {
                 "重复发票" => "与首张「住宿_出差酒店.pdf」为同一发票，仅首张具有可选资格。",
                 "非本月" => "归属日期不属于当前报销月份，该票不可勾选。",

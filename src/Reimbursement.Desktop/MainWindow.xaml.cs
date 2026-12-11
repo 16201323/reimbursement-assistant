@@ -160,7 +160,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             _errorsWindow=new Views.IssuesWindow(Model,this){Owner=this};
             _errorsWindow.Show();return;
         }
-        var rows = Model.Invoices.Where(i => !i.IsEligible && !i.IsHistorical).ToList();
+        var rows = Model.Invoices.Where(i => !i.IsEligible).ToList();
         var window = new Window { Title = "异常详情 · 模拟数据", Width = 660, Height = 460, WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = FontFamily, FontSize = 14 };
         var stack = new StackPanel { Margin = new(24) };
         stack.Children.Add(new TextBlock { Text = $"{rows.Count} 张演示异常票，不阻塞其他正常票", FontSize = 20, Margin = new(0, 0, 0, 16) });
