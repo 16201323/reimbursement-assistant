@@ -110,6 +110,46 @@ internal static class WorkbookPackage
         {using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}
         File.Move(temp,file,true);
     }
+    /// <summary>
+    /// 未开票截图预览后处理（镜像 PatchPreviews）：
+    /// OLE 嵌入时 DisplayAsIcon=true 只生成默认图标显示缓存，这里把每个 OLE 对象 objectPr
+    /// 关联的 .emf 显示缓存替换为原始截图的预览 EMF，使单元格内显示图片小预览而非附件图标。
+    /// 原件仍保留在 xl/embeddings 供回读端 RecoverNoInvoicePayments 提取；对象按嵌入顺序与入参一一对应。
+    /// 单张图片生成失败（截图损坏等）抛异常由上层兜底，避免静默产出空预览。
+    /// </summary>
+    public static void PatchNoInvoicePreviews(string file,List<(string Path,float Width,float Height)> objects)
+    {
+        if(objects.Count==0)return;
+        var p=Read(file);var sheet=TrySheetPart(p,"未开票");if(sheet==null)return;var xml=Xml(p[sheet]);
+        var rels=Xml(p[RelPart(sheet)]).Root!.Elements().ToDictionary(x=>x.Attribute("Id")!.Value,x=>x.Attribute("Target")!.Value);
+        var props=xml.Descendants(M+"oleObject").Elements(M+"objectPr").ToArray();
+        if(props.Length!=objects.Count)throw new InvalidDataException("未开票 OLE 显示缓存数量与图片数不一致");
+        for(int i=0;i<props.Length;i++)
+        {
+            var (path,width,height)=objects[i];
+            var emf=Path.Combine(Path.GetTempPath(),$"nopay_preview_{Guid.NewGuid():N}.emf");
+            try
+            {
+                Preview.Emf(path,emf,width,height);
+                var image=Resolve(sheet,rels[props[i].Attribute(R+"id")!.Value]);
+                if(!image.EndsWith(".emf"))throw new InvalidDataException("未开票附件显示资源不是 EMF");
+                p[image]=File.ReadAllBytes(emf);props[i].SetAttributeValue("autoPict","0");props[i].SetAttributeValue("defaultSize","0");
+            }
+            finally{if(File.Exists(emf))File.Delete(emf);}
+        }
+        using(var ms=new MemoryStream()){xml.Save(ms);p[sheet]=ms.ToArray();}
+        XNamespace x="urn:schemas-microsoft-com:office:excel";
+        foreach(var key in rels.Values.Select(value=>Resolve(sheet,value)).Where(k=>k.EndsWith(".vml")).Distinct().ToArray())
+        {
+            var vml=Xml(p[key]);foreach(var client in vml.Descendants(x+"ClientData"))
+            {var auto=client.Element(x+"AutoPict");if(auto==null){auto=new XElement(x+"AutoPict");client.Add(auto);}auto.Value="False";}
+            using var ms=new MemoryStream();vml.Save(ms);p[key]=ms.ToArray();
+        }
+        var temp=file+".patching";
+        using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in p)
+        {using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}
+        File.Move(temp,file,true);
+    }
     public static void RestoreTypography(string source,string target,bool preserveNotes=false)
     {
         var before=Read(source);var after=Read(target);
@@ -231,19 +271,24 @@ internal static class WorkbookPackage
         sourceStrings.Root!.SetAttributeValue("uniqueCount",sourceStrings.Root.Elements().Count());sourceStrings.Root.SetAttributeValue("count",sourceStrings.Root.Elements().Count());
         void Put(string name,XDocument xml){using var ms=new MemoryStream();xml.Save(ms);saved[name]=ms.ToArray();}
         Put("xl/styles.xml",before);Put("xl/sharedStrings.xml",sourceStrings);
-        // 防御性：未开票导出模式目标无「已开票」页，跳过已开票样式重映射，不阻断导出。
-        var activePart=TrySheetPart(saved,"已开票");
-        if(activePart!=null)
+        // styles.xml 已用源模板作前缀重建，COM 写入页的样式索引整体偏移，需逐页重映射：单元格 s、列 style、共享字符串 t=s。
+        void RemapStyleRefs(string sheetName)
         {
-            var active=Xml(saved[activePart]);
-            foreach(var element in active.Descendants())
+            var part=TrySheetPart(saved,sheetName);
+            if(part==null)return; // 防御性：目标无此页时跳过，不阻断导出
+            var xml=Xml(saved[part]);
+            foreach(var element in xml.Descendants())
             {
                 if(element.Attribute("s")!=null)element.SetAttributeValue("s",styles[int.Parse(element.Attribute("s")!.Value)]);
                 if(element.Name==M+"col"&&element.Attribute("style")!=null)element.SetAttributeValue("style",styles[int.Parse(element.Attribute("style")!.Value)]);
                 if(element.Name==M+"c"&&(string?)element.Attribute("t")=="s")element.Element(M+"v")!.Value=stringMap[int.Parse(element.Element(M+"v")!.Value)].ToString();
             }
-            Put(activePart,active);
+            Put(part,xml);
         }
+        RemapStyleRefs("已开票");
+        // 未开票页由 COM 写入数据（日期/金额/图片/备注），同样需要重映射，否则日期格式、填充色等会因索引错位错乱。
+        // retainOtherSheet=true 时该页已被下方模板原件覆盖（saved[targetPart]=original[sourcePart]），其索引天然对齐重建后的 styles.xml，故仅在未覆盖时处理。
+        if(!retainOtherSheet) RemapStyleRefs("未开票");
         if(retainOtherSheet)
         {
         var sourcePart=SheetPart(original,"未开票");var targetPart=SheetPart(saved,"未开票");saved[targetPart]=original[sourcePart];

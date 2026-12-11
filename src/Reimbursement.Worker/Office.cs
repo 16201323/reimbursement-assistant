@@ -53,7 +53,7 @@ internal static class Office
             decimal substituteTotal = substitutes.Sum(i => i.Amount);
             bool overSubstitute = noInvoiceTotal > 0m && substituteTotal > noInvoiceTotal;
             // 外层变量：已开票写入块内赋值，return 语句与未开票块共用；uninvoiced 模式保持默认值
-            decimal total = 0m;var presentations=new List<(Invoice,float,float)>();int addedColumns=0,noteColumn=0;
+            decimal total = 0m;var presentations=new List<(Invoice,float,float)>();var noInvPreviews=new List<(string Path,float Width,float Height)>();int addedColumns=0,noteColumn=0;
             if(s!=null)
             {
                 if(!Convert.ToString(s.Cells[1,1].Value2)!.Contains("时间")||!Convert.ToString(s.Cells[1,2].Value2)!.Contains("住宿"))
@@ -174,7 +174,7 @@ internal static class Office
             }
             if(sNo!=null)
             {
-                WriteNoInvoiceSheet(sNo,job,month,days,noInvoiceTotal,substituteTotal,snapshots);
+                WriteNoInvoiceSheet(sNo,job,month,days,noInvoiceTotal,substituteTotal,snapshots,noInvPreviews);
                 if(s==null)total=noInvoiceTotal; // 仅导出未开票时，返回的 total 反映未开票总计
             }
             book.SaveAs(Path.GetFullPath(job.Target),51);
@@ -182,6 +182,9 @@ internal static class Office
             double officeSeconds=watch.Elapsed.TotalSeconds;
             WorkbookPackage.PreserveUntouchedSheet(job.Source,job.Target,retainOtherSheet:job.SaveOnly);
             if(job.Patch&&s!=null)WorkbookPackage.PatchPreviews(job.Target,presentations,job.Assets);
+            // 未开票截图预览后处理：把 OLE 默认图标显示缓存替换为截图预览 EMF（原件仍在 embeddings 供回读）。
+            // 不依赖已开票 sheet（s），仅未开票模式也能生成预览；job.Patch 关闭时与已开票一致保留默认图标。
+            if(job.Patch&&noInvPreviews.Count>0)WorkbookPackage.PatchNoInvoicePreviews(job.Target,noInvPreviews);
             WorkbookPackage.RestoreTypography(job.TypographySource??job.Source,job.Target,!job.NewWorkbook);
             WorkbookPackage.FreezeHeader(job.Target);
             return new{job.Kind,job.Target,count=job.All.Count,total,days,addedColumns,noteColumn,officeSeconds,totalSeconds=watch.Elapsed.TotalSeconds,placements=snapshots};
@@ -199,7 +202,7 @@ internal static class Office
     /// 用 CW_NOPAY: 前缀 JSON 记录元数据（白字隐藏，超长拆分）。
     /// 防御性：图片文件缺失不阻断导出；未知类别/非本月记录抛异常由上层统一兜底。
     /// </summary>
-    private static void WriteNoInvoiceSheet(dynamic sNo,OfficeJob job,DateTime month,int days,decimal noInvoiceTotal,decimal substituteTotal,List<object> snapshots)
+    private static void WriteNoInvoiceSheet(dynamic sNo,OfficeJob job,DateTime month,int days,decimal noInvoiceTotal,decimal substituteTotal,List<object> snapshots,List<(string Path,float Width,float Height)> noInvPreviews)
     {
         var confirmed=(job.NoInvoices??new()).Where(n=>n.Confirmed)
             // 统一按「日期升序、同日 Sha256 升序」排序：使 meta（JSON 序列化）顺序与下方 OLE 嵌入顺序一致，
@@ -237,7 +240,11 @@ internal static class Office
         for (int c = 1; c <= 40; c++) { if (Convert.ToString(sNo.Cells[1, c].Value2) == "备注") { noteCol = c; break; } }
         if (noteCol > 0)
         {
-            sNo.Range[sNo.Cells[2, noteCol], sNo.Cells[days + 1, noteCol]].ClearContents();
+            // 对整个备注数据区统一设自动换行（即使某行暂无备注也保持换行属性，回写/打印时多行备注不溢出）；
+            // ClearContents 只清内容不清格式，先清后设互不影响。
+            var noteRange = sNo.Range[sNo.Cells[2, noteCol], sNo.Cells[days + 1, noteCol]];
+            noteRange.ClearContents();
+            noteRange.WrapText = true;
             foreach (var g in confirmed.GroupBy(n => n.Date).OrderBy(g => g.Key, StringComparer.Ordinal))
             {
                 var date = DateTime.ParseExact(g.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -246,7 +253,6 @@ internal static class Office
                 if (notes.Count == 0) continue;
                 var cell = sNo.Cells[date.Day + 1, noteCol];
                 cell.Value2 = string.Join("\n", notes);
-                cell.WrapText = true;
             }
         }
         // 尾部：Row days+3 新开票=有效替票额；Row days+4 应付款=无票应付（无票-有效替票，下限 0）
@@ -265,27 +271,47 @@ internal static class Office
             string piece=prefix+json.Substring(written,Math.Min(chunk,json.Length-written));
             var cell=sNo.Cells[1,metaCol+i];cell.Value2=piece;cell.Font.Color=16777215; // 白字隐藏
         }
-        // OLE 嵌入无票图片：先清旧对象，再从 G 列（7）起按日期行排列，同日多笔横向错开；缺失图片跳过不阻断
+        // 按模板表头合并区动态算出每个类别的附件预览起始列（镜像已开票 InvoiceLayout 的 starts）：
+        // G=住宿费(7)、H:J=车辆费(8)、K:O=交通票据(11)、P:R=其他费用(16)。
+        // 此前硬编码第 7 列会把所有截图塞进「住宿费」预览列，与记录的实际类别不符。
+        var noStarts=new int[4];int noNext=7;
+        for(int i=0;i<4;i++){noStarts[i]=noNext;noNext+=(int)sNo.Cells[1,noNext].MergeArea.Columns.Count;}
+        // OLE 嵌入无票图片：先清旧对象，再按「日期行 × 类别预览列」排列，同日同类多笔横向错开；缺失图片跳过不阻断
         dynamic priorNo=sNo.OLEObjects();
         for(int i=(int)priorNo.Count;i>=1;i--)priorNo.Item(i).Delete();
         int embedSeq=0; // 全局嵌入序号：保证 OLE 对象 Name 唯一，避免同图重复导入（同 Sha256）或空哈希时重名抛「不能设置 OLEObject 的 Name 属性」
         foreach(var g in confirmed.GroupBy(n=>n.Date).OrderBy(g=>g.Key,StringComparer.Ordinal))
         {
-            var date=DateTime.ParseExact(g.Key,"yyyy-MM-dd",CultureInfo.InvariantCulture);int row=date.Day+1;int slot=0;
+            var date=DateTime.ParseExact(g.Key,"yyyy-MM-dd",CultureInfo.InvariantCulture);int row=date.Day+1;
+            var slotByCat=new int[4]; // 每个日期内按类别分别计数横向位置，不同日期互不复用（各在自己的日期行）
             foreach(var pay in g.OrderBy(x=>x.Sha256,StringComparer.Ordinal))
             {
                 if(!File.Exists(pay.Path)){snapshots.Add(new{pay.Sha256,missing=true});continue;}
-                dynamic cell=sNo.Cells[row,7+slot];
+                int catIdx=Array.IndexOf(Categories,pay.Category);
+                int baseCol=catIdx>=0?noStarts[catIdx]:7; // 未知类别兜底放第 7 列，避免越界
+                int slot=catIdx>=0?slotByCat[catIdx]++:0;
+                dynamic cell=sNo.Cells[row,baseCol+slot];
                 dynamic objs=sNo.OLEObjects();
                 // 对象名用短名 NOPAY_<序号>：Excel COM 会拒绝设置含 64 位 Sha256 的长名（约 72 字符），
                 // 抛「不能设置类 OLEObject 的 Name 属性」导致整个导出失败。短名由 embedSeq 保证唯一，
                 // 回读端按嵌入顺序匹配 meta（meta 已与嵌入同序），旧版长名报销单仍按 Sha256 匹配兼容。
                 string newName="NOPAY_"+embedSeq++;
+                // DisplayAsIcon=true：截图作为 OLE 包对象嵌入（原件存 xl/embeddings 供回读端提取）。
+                // PNG/JPG 无 OLE 服务器，true 仅生成默认图标显示缓存；随后 PatchNoInvoicePreviews
+                // 把 objectPr 关联的 .emf 显示缓存替换为截图预览 EMF，单元格内即显示小预览图而非附件图标。
+                // 镜像已开票页的居中适配逻辑，让小预览图在格内居中。
                 dynamic obj=objs.Add(Type.Missing,pay.Path,false,true,Type.Missing,Type.Missing,newName,(double)cell.Left,(double)cell.Top,85d,52d);
                 try{ if(Convert.ToString(obj.Name)!=newName) obj.Name=newName; }catch{ /* 命名失败不阻断导出，回读按顺序仍可匹配 */ }
-                obj.Placement=2;
-                snapshots.Add(new{pay.Sha256,row,col=7+slot});
-                slot++;
+                obj.ShapeRange.LockAspectRatio=0;
+                obj.Width=Math.Max(10,Math.Min(80,(double)cell.Width-6));
+                obj.Height=Math.Max(10,Math.Min(48,(double)cell.Height-6));
+                obj.Left=(double)cell.Left+((double)cell.Width-(double)obj.Width)/2;
+                obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;
+                obj.Placement=2;// xlMoveAndSize：预览图随单元格移动并调整大小
+                // 记录（源图路径,显示宽,高），供 PatchNoInvoicePreviews 按嵌入顺序替换显示缓存；
+                // 缺失图片已在上方 continue 跳过，noInvPreviews 数量与实际嵌入的 OLE 对象数严格一致。
+                noInvPreviews.Add((pay.Path,(float)(double)obj.Width,(float)(double)obj.Height));
+                snapshots.Add(new{pay.Sha256,row,col=baseCol+slot});
             }
         }
     }
