@@ -94,8 +94,9 @@ public sealed partial class MainViewModel
     // 页签显示名（异常弹窗用）：空串视为「通用」（跨页签异常，如导出失败）
     public static string PurposeLabel(string? purpose) => purpose switch
     {
-        InvoicePurposes.Monthly => "月度报销",
-        InvoicePurposes.Substitute => "公司替票",
+        // 显示名与主界面 MainWindow.xaml 三个 Tab Header 保持一致：有票报销 / 替票 / 无票报销
+        InvoicePurposes.Monthly => "有票报销",
+        InvoicePurposes.Substitute => "替票",
         InvoicePurposes.NoInvoice => "无票报销",
         _ => "通用"
     };

@@ -33,8 +33,8 @@ internal static class IssuesWindowChecks
 
         Check("PurposeLabel：页签显示名映射正确", () =>
         {
-            Expect(MainViewModel.PurposeLabel(InvoicePurposes.Monthly) == "月度报销", "月度显示名错");
-            Expect(MainViewModel.PurposeLabel(InvoicePurposes.Substitute) == "公司替票", "替票显示名错");
+            Expect(MainViewModel.PurposeLabel(InvoicePurposes.Monthly) == "有票报销", "有票显示名错（应与主界面页签名一致）");
+            Expect(MainViewModel.PurposeLabel(InvoicePurposes.Substitute) == "替票", "替票显示名错（应与主界面页签名一致）");
             Expect(MainViewModel.PurposeLabel(InvoicePurposes.NoInvoice) == "无票报销", "无票显示名错");
             Expect(MainViewModel.PurposeLabel("") == "通用", "通用显示名错");
             Expect(MainViewModel.PurposeLabel("未知") == "通用", "未知应回退通用");
