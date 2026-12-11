@@ -39,6 +39,9 @@ internal static class OcrFilterChecks
     // 真实 OCR compact（探针抓取）：用户示例——美团交易列表（一张图 3 笔金额，文本较长，旧「列表条目形态」因长度≥70 漏拦）。
     private const string FxMultiAmountList =
         "美团美团11月26日19：29美团美团11月26日18：35扫二维码付款一给*Aa一王浩鹏11月26日17：56一74．50一72．00一35．00";
+    // 真实 OCR compact（探针抓取，禁止手编替换）：用户示例——发票管理卡片（加油站「已开票/发票换开」，只有商户+金额+开票状态，非付款详情）。
+    private const string FxInvoiceCard =
+        "2026一11一0701：23：56已开票能源平遥南服务南区加油站Y461．15发票换开";
     // 真实 OCR compact 文本（本机探针抓取，禁止手编替换）：微信转账详情页，时间字段是「转账时间」而非「支付时间」。
     private const string FxWechatTransfer20 =
         "17：46账单扫二维码付款一给当前状态收款方备注付款方留支付方式转账时间转账单号账单服务5G到湛丶公子一300．00支付成功二维码收款淮北到周囗顺风车费用农业银行储蓄卡（5371）2026年11月9日17：14：2610001073012026110901692742370640O对订单有疑惑@申请电子凭证收款方服务囤收款方名片发起群收款与查看往来交易";
@@ -165,6 +168,19 @@ internal static class OcrFilterChecks
             Expect(PaymentBillClassifier.Classify("支付时间一30．00一5．002026年1月1日").Accepted, "带支付时间的两笔金额不应被拦");
             // 即便 OCR 误读出订单词，只要含详情标签也放行
             Expect(PaymentBillClassifier.Classify("支付时间交易单号起点终点一12．30").Accepted, "带详情标签不应被订单词规则拦");
+        });
+
+        Check("发票管理卡片：命中已开票/发票换开（只有商户+金额+开票状态）→ 拦截（黄色）", () =>
+        {
+            var r = PaymentBillClassifier.Classify(FxInvoiceCard);
+            Expect(!r.Accepted, "发票管理卡片应被拦截");
+            Expect(r.Reason == "疑似发票管理卡片（非单笔付款详情，请到付款详情页截图）", "原因不对：" + r.Reason);
+        });
+
+        Check("发票管理卡片规则不误伤：含已开票但同时带详情页字段标签 → 放行", () =>
+        {
+            // 真实账单详情页底部偶尔显示开票状态，但必带支付时间等详情标签 → 安全网放行
+            Expect(PaymentBillClassifier.Classify("支付时间已开票收款方一12．30").Accepted, "带详情标签的已开票文本不应被拦");
         });
 
         // ========== 2) PaymentInfoExtractor：字段提取（纯函数、离线） ==========

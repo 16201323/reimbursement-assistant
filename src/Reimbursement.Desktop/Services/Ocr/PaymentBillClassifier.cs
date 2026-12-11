@@ -45,6 +45,13 @@ internal static class PaymentBillClassifier
         ["查看发票", "呼叫返程", "再来一单", "再次预订", "去评价", "起点", "终点", "下单时间",
          "已完成", "已成交", "特惠快车", "专车", "1间", "1晚"];
 
+    /// <summary>
+    /// 发票管理卡片信号：发票列表/发票管理页的单张发票卡片（如加油站「已开票 / 发票换开」卡）。
+    /// 这类卡片只有商户+金额+开票状态，没有支付时间/收款方等付款详情字段，不是单笔付款详情。
+    /// 守住策略 B 底线：同时含任一详情页字段标签（支付时间等）→ 视为真实账单，不拦。
+    /// </summary>
+    private static readonly string[] InvoiceCardSignals = ["已开票", "发票换开"];
+
     // 列表条目形态检测用正则：金额（与 Extractor 同口径，恰好两位小数）；
     // 日期兼容无年份的「M月D日」——交易列表行常省略年份（如「11月24日」）。
     private static readonly Regex AmountRx = new(@"[-−一¥]\s*(\d{1,6})\s*[.．·]\s*(\d{2})", RegexOptions.Compiled);
@@ -80,6 +87,20 @@ internal static class PaymentBillClassifier
         return AmountRx.Matches(text).Count >= 2; // ≥2 笔金额 → 交易列表
     }
 
+    /// <summary>
+    /// 判定是否为「发票管理卡片」（非单笔付款详情）：命中已开票/发票换开等发票卡片专属词。
+    /// 守住策略 B 底线：只要含任一详情页字段标签就不拦
+    /// （真实账单详情页底部偶尔会显示开票状态，但必带支付时间/收款方等标签，安全网兜住）。
+    /// </summary>
+    private static bool LooksLikeInvoiceCard(string text)
+    {
+        foreach (var sig in DetailFieldSignals)
+            if (text.Contains(sig, StringComparison.Ordinal)) return false; // 有详情页标签 → 真实账单，不拦
+        foreach (var sig in InvoiceCardSignals)
+            if (text.Contains(sig, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
     /// <summary>是否命中账单强信号（用于判断自动预填的可信度，不影响放行判定）。</summary>
     public static bool HasStrongSignal(string? ocrText)
     {
@@ -110,6 +131,9 @@ internal static class PaymentBillClassifier
         // 形态判定：订单卡片 / 多笔交易列表（含订单专属关键词，或一张图 ≥2 笔金额）→ 拦截（黄色）
         if (LooksLikeOrderOrList(text))
             return (false, "疑似订单/交易列表页（非单笔付款详情，请到单笔付款详情页截图）");
+        // 形态判定：发票管理卡片（已开票/发票换开，只有商户+金额+开票状态）→ 拦截（黄色）
+        if (LooksLikeInvoiceCard(text))
+            return (false, "疑似发票管理卡片（非单笔付款详情，请到付款详情页截图）");
 
         // 其余一律降级放行：命中强信号则自动预填更可靠，未命中则预填可能为空，用户核对补全
         return (true, null);
