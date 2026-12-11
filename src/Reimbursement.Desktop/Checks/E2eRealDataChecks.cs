@@ -1,6 +1,7 @@
 using System.IO;
 using System.Linq;
 using System.Text;
+using Reimbursement.Desktop.Models;
 using Reimbursement.Desktop.ViewModels;
 
 namespace Reimbursement.Desktop.Checks;
@@ -104,6 +105,17 @@ internal static class E2eRealDataChecks
             // 切无票页签，导入首批截图
             vm1.ActivePurpose = InvoicePurposes.NoInvoice;
             await vm1.ImportAsync(img1);
+            // 真实 OCR 会把首批 image20/52/54 识别为 11 月（跨月），若不干预则 file1 无任何可纳入无票（N=0），
+            // 覆盖不到「file1 已有 N>0 条无票+OLE 图片 → 回读 → 追加 → 新版导出」的用户场景。
+            // 这里稳定地把首批截图标为 12 月、有效类别、正金额，使其可纳入，保证 N>0 往返被持续覆盖（不依赖 OCR 月份波动）。
+            int diagDay = 1;
+            foreach (var r in vm1.NoInvoicePayments)
+            {
+                r.Date = new DateTime(2026, 12, diagDay++);
+                if (string.IsNullOrEmpty(r.Category)) r.Category = "其他费用";
+                if (r.Amount <= 0) r.Amount = 10m + diagDay;
+            }
+            log.AppendLine("  [N>0 基线] 已将首批截图稳定为 12 月可纳入，覆盖 file1 含无票的往返场景");
             int niEligible1 = vm1.NoInvoicePayments.Count(r => r.IsEligible);
             log.AppendLine($"  首批截图导入 {vm1.NoInvoicePayments.Count} 张，可纳入 {niEligible1} 张（OCR 识别结果）");
             vm1.SelectAllNoInvoiceCommand.Execute(null); // 员工「全部选择」
@@ -215,6 +227,229 @@ internal static class E2eRealDataChecks
             Check(included3 > 0 && imgRecovered == included3, $"回读报销单②无票图片已恢复 {imgRecovered}/{included3} 张");
         }
         finally { await vm3.ShutdownAsync(); }
+
+        // ========================= 第三代导出：后续新版导出不丢图 =========================
+        log.AppendLine("\n===== 第三代导出：从报销单②再次导出新版本③（模拟用户后续新版导出），验证无票图片不丢失 =====");
+        var vm4 = new MainViewModel();
+        try
+        {
+            await vm4.ReadHistoryAsync(file2);
+            int inc4 = vm4.NoInvoicePayments.Count(r => r.IsIncluded);
+            int img4 = vm4.NoInvoicePayments.Count(r => r.IsIncluded && !string.IsNullOrEmpty(r.StoredPath));
+            log.AppendLine($"  读回报销单②：已选 {inc4} 笔，图片恢复 {img4} 笔");
+            var appendedNames = new HashSet<string>(img2.Select(p => Path.GetFileName(p) ?? string.Empty), StringComparer.OrdinalIgnoreCase);
+            foreach (var r in vm4.NoInvoicePayments.Where(r => r.IsIncluded))
+                log.AppendLine($"    - {Path.GetFileName(r.Origin ?? r.StoredPath)}  图片恢复={!string.IsNullOrEmpty(r.StoredPath)}  (追加截图={appendedNames.Contains(Path.GetFileName(r.Origin ?? r.StoredPath))})");
+            var file3 = Path.Combine(output, "报销单_全部_第三代.xlsx");
+            // 与多块/stalePath 回归一致：导出末段 PreserveUntouchedSheet 的 File.Move 偶发瞬时锁（Excel COM 未及时释放句柄），
+            // ExportAsync 又吞掉异常不重抛，会出现「日志显示导出完成但文件没生成」的假失败。重试确保文件真实落盘再读回。
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                await vm4.ExportAsync(file3);
+                if (File.Exists(file3)) break;
+                log.AppendLine($"  报销单③ 未生成文件（Excel 文件锁竞态），第 {attempt + 1} 次重试…");
+                await Task.Delay(2500);
+            }
+            if (!File.Exists(file3)) Check(false, "报销单③ 多次导出仍未生成文件（环境文件锁持续），无法验证第三代读回");
+            log.AppendLine($"  报销单③导出完成：无票 ¥{vm4.IncludedNoInvoiceAmount:N2}");
+            var vm5 = new MainViewModel();
+            try
+            {
+                await vm5.ReadHistoryAsync(file3);
+                int inc5 = vm5.NoInvoicePayments.Count(r => r.IsIncluded);
+                int img5 = vm5.NoInvoicePayments.Count(r => r.IsIncluded && !string.IsNullOrEmpty(r.StoredPath));
+                log.AppendLine($"  读回报销单③：已选 {inc5} 笔，图片恢复 {img5} 笔");
+                foreach (var r in vm5.NoInvoicePayments.Where(r => r.IsIncluded))
+                    log.AppendLine($"    - {Path.GetFileName(r.Origin ?? r.StoredPath)}  图片恢复={!string.IsNullOrEmpty(r.StoredPath)}  (追加截图={appendedNames.Contains(Path.GetFileName(r.Origin ?? r.StoredPath))})");
+                Check(inc5 == inc4 && img5 == inc4, $"第三代导出后无票图片 {img5}/{inc5} 张（期望 {inc4}/{inc4}，若 < 说明后续新版导出丢图）");
+            }
+            finally { await vm5.ShutdownAsync(); }
+        }
+        finally { await vm4.ShutdownAsync(); }
+
+        // ========================= 回归：多块 meta 缩减后再导出不丢无票数据 =========================
+        // 根因：WriteNoInvoiceSheet 写 CW_NOPAY: meta 前未清源文件残留的旧 meta 单元格。
+        // 当上一版导出无票记录较多、meta JSON 超过 30000 字符被拆成多块（AX1/AY1…），
+        // 后续导出记录变少（只写 1 块到 AX1）时，旧的 AY1 残留块会被 ReadNoInvoiceMeta 一起拼接，
+        // 导致 JSON 损坏、反序列化返回 null → 无票记录（含截图）在回读时全部消失（即用户反馈的
+        // 「追加的无票截图在后续新版导出时消失」）。
+        // 本回归：先导出含大量填充记录（meta 撑过 30000 字符 → 多块）的报销单A，再读回A删掉填充、
+        // 只留带真实截图的金丝雀记录后导出B，最后读回B验证金丝雀记录与截图全部存活。
+        log.AppendLine("\n===== 回归：多块 meta 缩减后再导出，无票记录与截图不丢失 =====");
+        var vmA = new MainViewModel();
+        try
+        {
+            vmA.Year = 2026; vmA.Month = 12;
+            // 导入首批发票，使 fileA 的已开票页正常填充——历史回读要求已开票页有可读取的 PDF 原件，
+            // 纯无票文件会被回读端拒绝，无法走到无票 meta 恢复链路。
+            await vmA.ImportAsync(batch1);
+            vmA.ActivePurpose = InvoicePurposes.NoInvoice;
+            // 金丝雀：2 张真实截图，必须带图，用于验证图片在缩减后仍能恢复
+            await vmA.ImportAsync(img2.Take(2).ToArray());
+            foreach (var r in vmA.NoInvoicePayments)
+            {
+                r.Date = new DateTime(2026, 12, 1);
+                if (string.IsNullOrEmpty(r.Category)) r.Category = "其他费用";
+            }
+            // 填充记录：每条带超长备注（~1.2KB），把 meta JSON 撑过 30000 字符触发多块拆分；
+            // StoredPath 留空 → 导出时不嵌 OLE（仅进入 meta JSON），加速且不影响 meta 体积验证。
+            string longNote = new string('注', 1200);
+            for (int i = 0; i < 32; i++)
+            {
+                var pad = new NoInvoiceRow
+                {
+                    Sha256 = Guid.NewGuid().ToString("N"),
+                    StoredPath = "",
+                    Origin = "pad",
+                    Date = new DateTime(2026, 12, (i % 28) + 1),
+                    Category = "其他费用",
+                    Amount = 1m,
+                    Note = longNote,
+                    Confirmed = true
+                };
+                pad.TaskYear = 2026; pad.TaskMonth = 12;
+                vmA.NoInvoicePayments.Add(pad);
+            }
+            vmA.SelectAllNoInvoiceCommand.Execute(null);
+            int canaryCount = vmA.NoInvoicePayments.Count(r => !string.IsNullOrEmpty(r.StoredPath) && r.IsIncluded);
+            log.AppendLine($"  报销单A：金丝雀带图 {canaryCount} 笔 + 填充 {vmA.NoInvoicePayments.Count - canaryCount} 笔");
+            var fileA = Path.Combine(output, "回归_多块meta_原始.xlsx");
+            await vmA.ExportAsync(fileA);
+            log.AppendLine("  报销单A 导出完成");
+
+            // 读回 A 后移除全部填充，只留金丝雀 → 记录数骤降，meta 从多块缩减为单块
+            var vmB = new MainViewModel();
+            try
+            {
+                await vmB.ReadHistoryAsync(fileA);
+                int recB = vmB.NoInvoicePayments.Count;
+                foreach (var r in vmB.NoInvoicePayments.Where(x => x.Origin == "pad").ToList())
+                    vmB.RemoveNoInvoice(r);
+                int remainB = vmB.NoInvoicePayments.Count(r => r.IsIncluded);
+                log.AppendLine($"  读回A共 {recB} 笔，移除填充后剩 {remainB} 笔（期望金丝雀 {canaryCount} 笔）");
+                var fileB = Path.Combine(output, "回归_多块meta_缩减后.xlsx");
+                // 导出末段 Excel COM 可能未及时释放 generated 文件句柄，导致 PreserveUntouchedSheet 的
+                // File.Move 覆盖被拒（与本 bug 无关的既有脆弱点，文件越大越易触发）。每次重试会生成新的
+                // exportDirectory/新路径，等句柄释放后即可成功，确保回归走到读回环节验证 meta 残留修复。
+                for (int attempt = 0; attempt < 4; attempt++)
+                {
+                    await vmB.ExportAsync(fileB);
+                    if (File.Exists(fileB)) break;
+                    log.AppendLine($"  报销单B 未生成文件（Excel 文件锁竞态），第 {attempt + 1} 次重试…");
+                    await Task.Delay(2500);
+                }
+                if (!File.Exists(fileB))
+                {
+                    Check(false, "报销单B 多次导出仍未生成文件（环境文件锁持续），无法验证读回");
+                }
+                else
+                {
+                    log.AppendLine("  报销单B 导出完成");
+                    var vmC = new MainViewModel();
+                    try
+                    {
+                        await vmC.ReadHistoryAsync(fileB);
+                        int incC = vmC.NoInvoicePayments.Count(r => r.IsIncluded);
+                        int imgC = vmC.NoInvoicePayments.Count(r => r.IsIncluded && !string.IsNullOrEmpty(r.StoredPath));
+                        log.AppendLine($"  读回B：已选 {incC} 笔，图片恢复 {imgC} 笔");
+                        foreach (var r in vmC.NoInvoicePayments.Where(r => r.IsIncluded))
+                            log.AppendLine($"    - {Path.GetFileName(r.Origin ?? r.StoredPath)}  图片恢复={!string.IsNullOrEmpty(r.StoredPath)}");
+                        // 未修复时残留块使 meta 损坏 → ReadNoInvoiceMeta 返回 null → incC=0/imgC=0，断言失败（RED）
+                        Check(incC == canaryCount && imgC == canaryCount,
+                            $"多块缩减再导出后无票数据 {incC} 笔、图片 {imgC} 张（期望 {canaryCount}/{canaryCount}，残留 meta 块导致丢失）");
+                    }
+                    finally { await vmC.ShutdownAsync(); }
+                }
+            }
+            finally { await vmB.ShutdownAsync(); }
+        }
+        finally { await vmA.ShutdownAsync(); }
+
+        // ========================= 回归：源任务目录失效后，读历史从嵌入 OLE 重提取图片 =========================
+        // 根因：读历史时 meta 自带的 Path 是上一版导出所在会话的临时路径，旧任务目录被清理后即成死链；
+        // 而 RecoverNoInvoicePayments 原只对 Path 为空的记录提取嵌入 OLE，Path 非空（stale）就跳过，
+        // 导致回读时图片显示不出、再导出时也因源文件缺失嵌不上。用户反馈「追加的无票截图在后续新版
+        // 导出消失」在无票记录很少（单块 meta，不命中上面那条残留块问题）时，正是这条路径。
+        // 本回归：导出带图的报销单P → 清掉P所用的源任务目录（模拟会话结束被清理）→ 读回P，
+        // 验证图片路径被重新提取（非旧死链、且文件真实存在），再导出+回读确认图片全程不丢。
+        log.AppendLine("\n===== 回归：源任务目录失效后，读历史从嵌入 OLE 重提取图片，再导出不丢图 =====");
+        var vmP = new MainViewModel();
+        try
+        {
+            vmP.Year = 2026; vmP.Month = 12;
+            await vmP.ImportAsync(batch1);
+            vmP.ActivePurpose = InvoicePurposes.NoInvoice;
+            await vmP.ImportAsync(img1);
+            foreach (var r in vmP.NoInvoicePayments)
+            {
+                r.Date = new DateTime(2026, 12, 5);
+                if (string.IsNullOrEmpty(r.Category)) r.Category = "其他费用";
+            }
+            vmP.SelectAllNoInvoiceCommand.Execute(null);
+            // 记录导出时写入 meta 的原始图片路径（旧任务目录下）——读回后若仍是这些路径，说明没重提取
+            var originalPaths = new HashSet<string>(
+                vmP.NoInvoicePayments.Where(r => r.IsIncluded).Select(r => r.StoredPath ?? ""),
+                StringComparer.OrdinalIgnoreCase);
+            int expectImg = originalPaths.Count(p => !string.IsNullOrEmpty(p));
+            var fileP = Path.Combine(output, "回归_stalePath_原始.xlsx");
+            await vmP.ExportAsync(fileP);
+            log.AppendLine($"  报销单P 导出完成：带图 {expectImg} 张");
+
+            // 模拟旧任务目录被清理：删掉导出时图片的源目录，使 meta 里的 stale Path 全部失效。
+            // （报销单P 已把图片嵌入自身，删外部源不影响文件本身；沙箱若拦截删除也不影响主断言）
+            var srcDirs = originalPaths.Where(p => !string.IsNullOrEmpty(p))
+                .Select(Path.GetDirectoryName).Where(d => !string.IsNullOrEmpty(d))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var d in srcDirs) { try { Directory.Delete(d!, true); } catch { } }
+
+            var vmQ = new MainViewModel();
+            try
+            {
+                await vmQ.ReadHistoryAsync(fileP);
+                int incQ = vmQ.NoInvoicePayments.Count(r => r.IsIncluded);
+                bool allRefreshed = true;
+                foreach (var r in vmQ.NoInvoicePayments.Where(r => r.IsIncluded))
+                {
+                    bool exists = !string.IsNullOrEmpty(r.StoredPath) && File.Exists(r.StoredPath);
+                    bool refreshed = !string.IsNullOrEmpty(r.StoredPath) && !originalPaths.Contains(r.StoredPath);
+                    if (!exists || !refreshed) allRefreshed = false;
+                    log.AppendLine($"    - {Path.GetFileName(r.Origin ?? r.StoredPath)}  exists={exists}  refreshed={refreshed}");
+                }
+                // 未修复时：沿用 meta 里的 stale Path（已删 → exists=false；未删但路径未变 → refreshed=false），断言失败（RED）
+                Check(allRefreshed && incQ == expectImg,
+                    $"读历史后 {incQ} 笔图片均从嵌入 OLE 重新提取（路径已刷新且文件存在），期望 {expectImg} 张；未修复会沿用失效旧路径");
+
+                if (allRefreshed && incQ == expectImg)
+                {
+                    var fileQ = Path.Combine(output, "回归_stalePath_再导出.xlsx");
+                    // 与多块回归一致：导出末段 File.Move 偶发瞬时锁，重试确保走到读回
+                    for (int attempt = 0; attempt < 4; attempt++)
+                    {
+                        await vmQ.ExportAsync(fileQ);
+                        if (File.Exists(fileQ)) break;
+                        log.AppendLine($"  报销单Q 未生成文件（Excel 文件锁竞态），第 {attempt + 1} 次重试…");
+                        await Task.Delay(2500);
+                    }
+                    if (File.Exists(fileQ))
+                    {
+                        var vmR = new MainViewModel();
+                        try
+                        {
+                            await vmR.ReadHistoryAsync(fileQ);
+                            int incR = vmR.NoInvoicePayments.Count(r => r.IsIncluded);
+                            int imgR = vmR.NoInvoicePayments.Count(r => r.IsIncluded && !string.IsNullOrEmpty(r.StoredPath) && File.Exists(r.StoredPath));
+                            log.AppendLine($"  读回Q：已选 {incR} 笔，图片存在 {imgR} 笔");
+                            Check(incR == expectImg && imgR == expectImg,
+                                $"源目录失效后再导出仍保留 {imgR}/{expectImg} 张图片（期望 {expectImg}/{expectImg}，未修复会丢图）");
+                        }
+                        finally { await vmR.ShutdownAsync(); }
+                    }
+                    else Check(false, "报销单Q 多次导出仍未生成文件（环境文件锁持续），无法验证再导出读回");
+                }
+            }
+            finally { await vmQ.ShutdownAsync(); }
+        }
+        finally { await vmP.ShutdownAsync(); }
 
         // ========================= 汇总 =========================
         log.AppendLine("\n===== 汇总 =====");

@@ -266,6 +266,11 @@ internal static class Office
         // JSON 元数据：序列化已确认无票记录，前缀 CW_NOPAY:，写数据区外单元格（AX 列起），字体白色隐藏；超 32767 拆分多格
         var json=JsonSerializer.Serialize(confirmed);
         const string prefix="CW_NOPAY:";const int chunk=30000;const int metaCol=50; // 留余量，Excel 单元格文本上限 32767
+        // 写 meta 前清空第 1 行 AX 列起的残留单元格：源簿（追加/再导出时即上一版导出文件）可能留有
+        // 上一版的旧 CW_NOPAY: 块；当本次记录更少、块数变少时，残留块会被 ReadNoInvoiceMeta 一并拼接
+        // 进 JSON 导致损坏、反序列化返回 null，回读时无票记录（含截图）全部丢失——即用户反馈的「追加
+        // 的无票截图在后续新版导出时消失」。数据区页眉只到 F 列，AX 列起仅存放 meta，清空安全。
+        sNo.Range[sNo.Cells[1,metaCol],sNo.Cells[1,sNo.Columns.Count]].ClearContents();
         for(int i=0,written=0;written<json.Length;i++,written+=chunk)
         {
             string piece=prefix+json.Substring(written,Math.Min(chunk,json.Length-written));

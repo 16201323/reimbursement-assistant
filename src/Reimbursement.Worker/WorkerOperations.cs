@@ -362,7 +362,17 @@ internal static partial class WorkerOperations
         var rels=WorkbookPackage.Xml(p[WorkbookPackage.RelPart(sheet)]).Root!.Elements().ToDictionary(e=>e.Attribute("Id")!.Value,e=>e.Attribute("Target")!.Value);
         var xml=WorkbookPackage.Xml(p[sheet]);var ns=WorkbookPackage.M;
         var result=meta.ToList();
-        int orderPtr=0; // 短名格式（NOPAY_<序号>）下按嵌入顺序匹配的指针
+        // 短名 OLE（NOPAY_<序号>）按「嵌入顺序」匹配：导出端 WriteNoInvoiceSheet 只对 Path 非空（带图）的记录嵌 OLE，
+        // 嵌入顺序 = 这些带图记录在 meta 排序（日期升序、Sha256 升序）中的先后顺序；Path 为空的记录（填充/无图）不嵌 OLE。
+        // 因此必须先记下带图记录在 meta 中的原始下标，清空 Path 后短名仍按此顺序对号入座——否则清空后所有记录都变空 Path，
+        // orderPtr 会把图片错配给排序靠前的空 Path 记录（可能是填充记录），真正的带图记录拿不到图、再导出时丢图。
+        var imageBearing=result.Select((r,i)=>new{i,hasImg=!string.IsNullOrEmpty(r.Path)}).Where(x=>x.hasImg).Select(x=>x.i).ToList();
+        // 读历史时 meta 自带的 Path 是上一版导出所在机器/会话的临时路径，任务目录一旦被清理就失效；
+        // 嵌入 OLE 才是持久真相，必须先清空这些 stale Path，让下方循环无条件重新提取覆盖——
+        // 否则 Path 非空会被跳过（见下方 FindIndex / 匹配 / continue 的空值判断），
+        // 回读时图片显示不出来，再导出时也因源文件缺失而嵌不上，即「追加的无票截图在新版导出消失」。
+        for(int i=0;i<result.Count;i++) if(!string.IsNullOrEmpty(result[i].Path)) result[i]=result[i] with{Path=""};
+        int orderPtr=0; // 短名格式下指向 imageBearing 的下一个待匹配下标
         foreach(var obj in xml.Descendants(ns+"oleObject").GroupBy(o=>(string?)o.Attribute("shapeId")??o.Attribute(WorkbookPackage.R+"id")!.Value).Select(g=>g.OrderByDescending(o=>o.Element(ns+"objectPr")!=null).First()))
         {
             var shapeId=(string?)obj.Attribute("shapeId");var id=obj.Attribute(WorkbookPackage.R+"id")?.Value;
@@ -378,13 +388,14 @@ internal static partial class WorkerOperations
                 sha=us>0?tail.Substring(0,us):tail;
             }
             bool validSha=!string.IsNullOrEmpty(sha)&&sha!.Length==64&&sha.All(Uri.IsHexDigit);
-            // 优先按 Sha256 匹配（旧版长名）；匹配不到则按嵌入顺序匹配（新版短名，导出时 meta 已与嵌入同序）
+            // 优先按 Sha256 匹配（旧版长名）；匹配不到则按嵌入顺序匹配（新版短名，顺序见上方 imageBearing）
             int idx=-1;
             if(validSha) idx=result.FindIndex(x=>string.IsNullOrEmpty(x.Path)&&string.Equals(x.Sha256,sha,StringComparison.OrdinalIgnoreCase));
             if(idx<0)
             {
-                while(orderPtr<result.Count&&!string.IsNullOrEmpty(result[orderPtr].Path)) orderPtr++;
-                if(orderPtr<result.Count) idx=orderPtr++;
+                // 短名：取第 orderPtr 个带图记录；跳过已被长名匹配占用（Path 已非空）的项
+                while(orderPtr<imageBearing.Count&&!string.IsNullOrEmpty(result[imageBearing[orderPtr]].Path)) orderPtr++;
+                if(orderPtr<imageBearing.Count) idx=imageBearing[orderPtr++];
             }
             if(idx<0||!string.IsNullOrEmpty(result[idx].Path)) continue;
             var storageFile=Path.Combine(workDir,Guid.NewGuid()+".bin");File.WriteAllBytes(storageFile,p[part]);

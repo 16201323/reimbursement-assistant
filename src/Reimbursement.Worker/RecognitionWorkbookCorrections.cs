@@ -116,7 +116,8 @@ internal static class RecognitionWorkbookCorrections
         {
             using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
                 foreach (var entry in package) { using var stream = zip.CreateEntry(entry.Key, CompressionLevel.Optimal).Open(); stream.Write(entry.Value); }
-            File.Move(temporary, workbook, true);
+            // 与 WorkbookPackage.Patch* 一致：Excel COM 保存后句柄未及时释放会让覆盖偶发被拒，退避重试避免导出失败
+            WorkbookPackage.MoveOverwriteWithRetry(temporary, workbook);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

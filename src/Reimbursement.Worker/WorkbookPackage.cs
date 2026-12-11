@@ -19,6 +19,18 @@ internal static class WorkbookPackage
     public static Dictionary<string,byte[]> Read(string path)
     {using var z=ZipFile.OpenRead(path);return z.Entries.ToDictionary(x=>x.FullName,x=>{using var s=x.Open();using var m=new MemoryStream();s.CopyTo(m);return m.ToArray();});}
     public static XDocument Xml(byte[] bytes){using var s=new MemoryStream(bytes);return XDocument.Load(s);}
+    // 导出后处理（替换预览/还原字体/保留未开票页/写纠正记录等）把临时 zip 覆盖回目标文件，
+    // 但 Excel COM 刚 SaveAs/Close 后文件句柄可能尚未释放，File.Move 覆盖会偶发 UnauthorizedAccessException
+    // （或 IOException），导致整次导出失败、目标文件未落盘。对「目标被占用」类异常做有限次退避重试。
+    internal static void MoveOverwriteWithRetry(string source,string target)
+    {
+        for(int attempt=0;attempt<8;attempt++)
+        {
+            try{File.Move(source,target,true);return;}
+            catch(UnauthorizedAccessException) when(attempt<7){System.Threading.Thread.Sleep(300+attempt*200);}
+            catch(IOException) when(attempt<7){System.Threading.Thread.Sleep(300+attempt*200);}
+        }
+    }
     public static string SheetPart(Dictionary<string,byte[]> p,string name)
     {
         var id=Xml(p["xl/workbook.xml"]).Descendants(M+"sheet").Single(s=>(string?)s.Attribute("name")==name).Attribute(R+"id")!.Value;
@@ -108,7 +120,7 @@ internal static class WorkbookPackage
         var temp=file+".patching";
         using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in p)
         {using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}
-        File.Move(temp,file,true);
+        MoveOverwriteWithRetry(temp,file);
     }
     /// <summary>
     /// 未开票截图预览后处理（镜像 PatchPreviews）：
@@ -148,7 +160,7 @@ internal static class WorkbookPackage
         var temp=file+".patching";
         using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in p)
         {using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}
-        File.Move(temp,file,true);
+        MoveOverwriteWithRetry(temp,file);
     }
     public static void RestoreTypography(string source,string target,bool preserveNotes=false)
     {
@@ -195,7 +207,7 @@ internal static class WorkbookPackage
         fonts.SetAttributeValue("count",fonts.Elements().Count());xfs.SetAttributeValue("count",xfs.Elements().Count());
         void Put(string part,XDocument xml){using var ms=new MemoryStream();xml.Save(ms);after[part]=ms.ToArray();}
         Put("xl/styles.xml",newStyles);Put(targetSheet,saved);
-        var temp=target+".typography";try{using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in after){using var stream=zip.CreateEntry(entry.Key).Open();stream.Write(entry.Value);}File.Move(temp,target,true);}finally{if(File.Exists(temp))File.Delete(temp);}
+        var temp=target+".typography";try{using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in after){using var stream=zip.CreateEntry(entry.Key).Open();stream.Write(entry.Value);}MoveOverwriteWithRetry(temp,target);}finally{if(File.Exists(temp))File.Delete(temp);}
     }
     public static string Column(int col){var result="";while(col>0){col--;result=(char)('A'+col%26)+result;col/=26;}return result;}
     public static string FormulaAt(Dictionary<string,XElement> cells,string key)
@@ -223,7 +235,7 @@ internal static class WorkbookPackage
         }
         using(var stream=new MemoryStream()){xml.Save(stream);package[part]=stream.ToArray();}
         var temp=target+"."+Guid.NewGuid()+".views";
-        try{using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in package){using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}File.Move(temp,target,true);}
+        try{using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var entry in package){using var stream=zip.CreateEntry(entry.Key,CompressionLevel.Optimal).Open();stream.Write(entry.Value);}MoveOverwriteWithRetry(temp,target);}
         finally{if(File.Exists(temp))File.Delete(temp);}
     }
     public static void PreserveUntouchedSheet(string source,string target,bool retainOtherSheet=true)
@@ -322,6 +334,6 @@ internal static class WorkbookPackage
         }
         var temp=target+".preserving";if(File.Exists(temp))File.Delete(temp);
         using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))foreach(var item in saved){using var s=zip.CreateEntry(item.Key,CompressionLevel.Optimal).Open();s.Write(item.Value);}
-        File.Move(temp,target,true);
+        MoveOverwriteWithRetry(temp,target);
     }
 }
