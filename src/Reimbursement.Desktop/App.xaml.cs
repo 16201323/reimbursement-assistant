@@ -64,6 +64,13 @@ public partial class App : Application
             try {File.WriteAllText(Path.Combine(e.Args[3],"ui-checks.txt"),await Checks.SubstituteChecks.RunAsync(e.Args[1],e.Args[2],e.Args[3]));Shutdown(0);}
             catch(Exception ex){File.WriteAllText(Path.Combine(e.Args[3],"ui-checks.txt"),ex.ToString());Shutdown(1);}return;
         }
+        if(e.Args.Length==4 && e.Args[0]=="--e2e-test")
+        {
+            // 真实数据端到端检查：参数 = 发票目录 截图目录 输出目录
+            ShutdownMode=ShutdownMode.OnExplicitShutdown;Directory.CreateDirectory(e.Args[3]);
+            try{await Checks.E2eRealDataChecks.RunAsync(e.Args[1],e.Args[2],e.Args[3]);Shutdown(0);}
+            catch(Exception ex){File.AppendAllText(Path.Combine(e.Args[3],"e2e-report.txt"),"\n===== 检查异常 =====\n"+ex);Shutdown(1);}return;
+        }
         if(e.Args.Contains("--state-only"))
         {
             ShutdownMode=ShutdownMode.OnExplicitShutdown;

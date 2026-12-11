@@ -372,19 +372,21 @@ internal static class OcrFilterChecks
                         }).Select(Path.GetFileName).ToList();
                         Expect(rejected.Count == 0, $"误拦 {rejected.Count} 张：{string.Join(",", rejected)}");
 
-                        // 金额应落在已知真值集合 {45.00, 28.96, 9.90}（与文件顺序无关，鲁棒）
+                        // 已知 12 月付款账单真值 {9.90, 28.96, 45.00} 必须被正确识别（子集断言：目录新增其他月份样本不破坏）
                         var amounts = result.Decisions.Values
                             .Where(d => d.Accepted && d.Amount is not null)
                             .Select(d => d.Amount!.Value)
                             .OrderBy(v => v)
                             .ToList();
-                        var expected = new[] { 9.90m, 28.96m, 45.00m }.OrderBy(v => v).ToList();
-                        Expect(amounts.SequenceEqual(expected),
-                            $"提取金额集合与真值不符。实际：{string.Join(",", amounts)}；期望：{string.Join(",", expected)}");
+                        var known = new HashSet<decimal> { 9.90m, 28.96m, 45.00m };
+                        Expect(known.IsSubsetOf(amounts),
+                            $"未识别到已知 12 月账单金额：{string.Join(",", known.Except(amounts))}。实际全部：{string.Join(",", amounts)}");
+                        // 其余放行样本金额应 > 0（有效账单）
+                        Expect(amounts.All(a => a > 0), $"存在非正金额：{string.Join(",", amounts.Where(a => a <= 0))}");
 
-                        // 日期全部非空且为 2026 年 12 月
+                        // 日期全部非空且为 2026 年（月份不限：闸门只负责 OCR 识别与放行，是否纳入本月由 VM 的 IsEligible 按任务月过滤）
                         foreach (var d in result.Decisions.Values.Where(x => x.Accepted))
-                            Expect(d.Date is not null && d.Date.Value.Year == 2026 && d.Date.Value.Month == 12,
+                            Expect(d.Date is not null && d.Date.Value.Year == 2026,
                                 $"日期无效：{d.Date}");
                     });
                 }

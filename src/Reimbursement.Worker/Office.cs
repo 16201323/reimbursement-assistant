@@ -201,7 +201,10 @@ internal static class Office
     /// </summary>
     private static void WriteNoInvoiceSheet(dynamic sNo,OfficeJob job,DateTime month,int days,decimal noInvoiceTotal,decimal substituteTotal,List<object> snapshots)
     {
-        var confirmed=(job.NoInvoices??new()).Where(n=>n.Confirmed).ToList();
+        var confirmed=(job.NoInvoices??new()).Where(n=>n.Confirmed)
+            // 统一按「日期升序、同日 Sha256 升序」排序：使 meta（JSON 序列化）顺序与下方 OLE 嵌入顺序一致，
+            // 回读端可按嵌入位置把图片匹配到记录（OLE 改用短名 NOPAY_<序号>，不再把 Sha256 放进对象名）
+            .OrderBy(n=>n.Date).ThenBy(n=>n.Sha256,StringComparer.Ordinal).ToList();
         // 表头校验：模板未开票页与已开票结构一致
         if(!Convert.ToString(sNo.Cells[1,1].Value2)!.Contains("时间")||!Convert.ToString(sNo.Cells[1,2].Value2)!.Contains("住宿"))
             throw new InvalidDataException("未开票表头不符合正式模板");
@@ -274,11 +277,13 @@ internal static class Office
                 if(!File.Exists(pay.Path)){snapshots.Add(new{pay.Sha256,missing=true});continue;}
                 dynamic cell=sNo.Cells[row,7+slot];
                 dynamic objs=sNo.OLEObjects();
-                dynamic obj=objs.Add(Type.Missing,pay.Path,false,true,Type.Missing,Type.Missing,"NOPAY "+pay.Sha256,(double)cell.Left,(double)cell.Top,85d,52d);
-                // Name 必须唯一：保留 NOPAY_<Sha256> 前缀供回读匹配，末尾追加全局序号消除重名
-                // （回读端按末段下划线剥离序号，见 WorkerOperations.RecoverNoInvoicePayments）
-                string oleKey=string.IsNullOrEmpty(pay.Sha256)?"IMG":pay.Sha256;
-                obj.Name="NOPAY_"+oleKey+"_"+embedSeq++;obj.Placement=2;
+                // 对象名用短名 NOPAY_<序号>：Excel COM 会拒绝设置含 64 位 Sha256 的长名（约 72 字符），
+                // 抛「不能设置类 OLEObject 的 Name 属性」导致整个导出失败。短名由 embedSeq 保证唯一，
+                // 回读端按嵌入顺序匹配 meta（meta 已与嵌入同序），旧版长名报销单仍按 Sha256 匹配兼容。
+                string newName="NOPAY_"+embedSeq++;
+                dynamic obj=objs.Add(Type.Missing,pay.Path,false,true,Type.Missing,Type.Missing,newName,(double)cell.Left,(double)cell.Top,85d,52d);
+                try{ if(Convert.ToString(obj.Name)!=newName) obj.Name=newName; }catch{ /* 命名失败不阻断导出，回读按顺序仍可匹配 */ }
+                obj.Placement=2;
                 snapshots.Add(new{pay.Sha256,row,col=7+slot});
                 slot++;
             }

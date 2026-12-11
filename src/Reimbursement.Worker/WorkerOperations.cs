@@ -362,24 +362,35 @@ internal static partial class WorkerOperations
         var rels=WorkbookPackage.Xml(p[WorkbookPackage.RelPart(sheet)]).Root!.Elements().ToDictionary(e=>e.Attribute("Id")!.Value,e=>e.Attribute("Target")!.Value);
         var xml=WorkbookPackage.Xml(p[sheet]);var ns=WorkbookPackage.M;
         var result=meta.ToList();
+        int orderPtr=0; // 短名格式（NOPAY_<序号>）下按嵌入顺序匹配的指针
         foreach(var obj in xml.Descendants(ns+"oleObject").GroupBy(o=>(string?)o.Attribute("shapeId")??o.Attribute(WorkbookPackage.R+"id")!.Value).Select(g=>g.OrderByDescending(o=>o.Element(ns+"objectPr")!=null).First()))
         {
             var shapeId=(string?)obj.Attribute("shapeId");var id=obj.Attribute(WorkbookPackage.R+"id")?.Value;
             if(id==null||!rels.TryGetValue(id,out var target))continue;
             var part=new Uri(new Uri("https://xlsx.local/"+sheet),target).AbsolutePath.TrimStart('/');
             if(!part.StartsWith("xl/embeddings/",StringComparison.Ordinal))continue;
-            // 按对象名匹配 Sha256：新格式 NOPAY_<Sha256>_<序号>，旧格式 NOPAY_<Sha256>。
-            // Sha256 为十六进制不含下划线，故取末段下划线之前的部分即 Sha256（旧格式无下划线则整段即 Sha256）；找不到对应记录则跳过（不阻断）
-            var sha=shapeId!=null&&shapeNames.TryGetValue(shapeId,out var nm)&&nm.StartsWith("NOPAY_")?nm["NOPAY_".Length..]:null;
-            if(sha==null)continue;
-            int us=sha.LastIndexOf('_');
-            if(us>0)sha=sha.Substring(0,us);
-            int idx=result.FindIndex(x=>string.Equals(x.Sha256,sha,StringComparison.OrdinalIgnoreCase));
-            if(idx<0)continue;
+            // 从对象名解析 Sha256：旧版长名 NOPAY_<Sha256>[_<序号>]，新版短名 NOPAY_<序号>（解析不出有效 64 位十六进制 Sha）
+            string? sha=null;
+            if(shapeId!=null&&shapeNames.TryGetValue(shapeId,out var nm)&&nm.StartsWith("NOPAY_"))
+            {
+                var tail=nm["NOPAY_".Length..];
+                int us=tail.LastIndexOf('_');
+                sha=us>0?tail.Substring(0,us):tail;
+            }
+            bool validSha=!string.IsNullOrEmpty(sha)&&sha!.Length==64&&sha.All(Uri.IsHexDigit);
+            // 优先按 Sha256 匹配（旧版长名）；匹配不到则按嵌入顺序匹配（新版短名，导出时 meta 已与嵌入同序）
+            int idx=-1;
+            if(validSha) idx=result.FindIndex(x=>string.IsNullOrEmpty(x.Path)&&string.Equals(x.Sha256,sha,StringComparison.OrdinalIgnoreCase));
+            if(idx<0)
+            {
+                while(orderPtr<result.Count&&!string.IsNullOrEmpty(result[orderPtr].Path)) orderPtr++;
+                if(orderPtr<result.Count) idx=orderPtr++;
+            }
+            if(idx<0||!string.IsNullOrEmpty(result[idx].Path)) continue;
             var storageFile=Path.Combine(workDir,Guid.NewGuid()+".bin");File.WriteAllBytes(storageFile,p[part]);
             var(img,ext)=ReadOleImage(storageFile);
             if(img==null)continue;
-            var imgPath=Path.Combine(workDir,sha+"."+ext);File.WriteAllBytes(imgPath,img);
+            var imgPath=Path.Combine(workDir,(validSha?sha!:idx.ToString())+"."+ext);File.WriteAllBytes(imgPath,img);
             result[idx]=result[idx] with{Path=imgPath};
         }
         return result;
