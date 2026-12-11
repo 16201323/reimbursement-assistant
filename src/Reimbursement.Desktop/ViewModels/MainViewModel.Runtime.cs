@@ -84,7 +84,7 @@ public sealed partial class MainViewModel
     public void Report(Exception ex,string? path=null)
     {
         // 原始异常只写入日志，界面统一展示中文友好提示，避免英文系统错误直接抛给用户。
-        LocalFiles.Log("处理失败",ex);if(_shuttingDown)return;var message=UserMessage.From(ex);Notice=message;Issues.Add(new(path??"任务",message,path));IssuesChanged?.Invoke();
+        LocalFiles.Log("处理失败",ex);if(_shuttingDown)return;var message=UserMessage.From(ex);Notice=message;Issues.Add(new(path??"任务",message,path,Purpose:""));IssuesChanged?.Invoke();
     }
     private static InvoiceRow From(Invoice? data,string path,string origin,string[] sources,string? error=null,bool historical=false,string? id=null,string purpose=InvoicePurposes.Monthly,string sha256="") => new()
     {
@@ -146,7 +146,7 @@ public sealed partial class MainViewModel
         try
         {
             var found=await _worker.RunAsync(new("discover",_taskDirectory,Inputs:paths),_operation!.Token,WorkerProgress);
-            discovered=found.Files??[];foreach(var error in found.Errors??[])Issues.Add(error with {Message=UserMessage.FromText(error.Message)});
+            discovered=found.Files??[];foreach(var error in found.Errors??[])Issues.Add(error with {Message=UserMessage.FromText(error.Message), Purpose=purpose});
             for(;next<discovered.Count;next++)
             {
                 _operation.Token.ThrowIfCancellationRequested();var file=discovered[next];RuntimeStatus=$"识别 {next+1}/{discovered.Count}";IsIndeterminate=false;RuntimeProgress=next*100d/discovered.Count;Refresh();
@@ -157,7 +157,7 @@ public sealed partial class MainViewModel
                     var invoice=result.Invoices!.Single() with {SourceFiles=file.Sources,Purpose=purpose};row=From(invoice,file.Path,file.Origin,file.Sources);
                 }
                 catch(OperationCanceledException){throw;}
-                catch(Exception ex){var message=UserMessage.From(ex);row=From(null,file.Path,file.Origin,file.Sources,message,purpose:purpose,sha256:file.Sha256);Issues.Add(new(file.Origin,message,file.Path));LocalFiles.Log("识别失败",ex);}
+                catch(Exception ex){var message=UserMessage.From(ex);row=From(null,file.Path,file.Origin,file.Sources,message,purpose:purpose,sha256:file.Sha256);Issues.Add(new(file.Origin,message,file.Path,Purpose:purpose));LocalFiles.Log("识别失败",ex);}
                 AddRow(row);Revalidate();if(SelectedInvoice==null && row.Purpose==ActivePurpose)SelectedInvoice=row;
             }
             Notice=$"已处理 {discovered.Count} 个 PDF；{ProblemCount} 张不可报销。";End("导入完成");
@@ -177,7 +177,7 @@ public sealed partial class MainViewModel
         {
             var found=await _worker.RunAsync(new("discover",_taskDirectory,Inputs:paths,ImagesOnly:true),_operation!.Token,WorkerProgress);
             var discovered=found.Files??[];
-            foreach(var error in found.Errors??[])Issues.Add(error with{Message=UserMessage.FromText(error.Message)});
+            foreach(var error in found.Errors??[])Issues.Add(error with{Message=UserMessage.FromText(error.Message), Purpose=InvoicePurposes.NoInvoice});
             if(discovered.Count==0){Notice="未发现可导入的图片（支持 PNG/JPG/JPEG，可来自文件夹或 ZIP/RAR）。";End("未发现截图");return;}
             // 无票页签白名单：只有微信/支付宝付款账单详情截图才放行。discover 返回后、复制前批量 OCR：
             //   - 非账单（发票/客票/列表条目等）→ 不复制不入列表，记入 Issues 弹窗可见名单防误判丢图；
@@ -210,7 +210,7 @@ public sealed partial class MainViewModel
                     rejected++;
                     var origin=string.IsNullOrEmpty(file.Origin)?Path.GetFileName(file.Path):file.Origin;
                     var reason=decision?.Reason??"无法识别截图内容";
-                    Issues.Add(new ImportProblem(origin,$"{reason}，已自动从无票导入排除（仅微信/支付宝付款账单截图可导入）。",file.Path));
+                    Issues.Add(new ImportProblem(origin,$"{reason}，已自动从无票导入排除（仅微信/支付宝付款账单截图可导入）。",file.Path,Purpose:InvoicePurposes.NoInvoice));
                     continue;
                 }
                 try
@@ -234,7 +234,7 @@ public sealed partial class MainViewModel
                     NoInvoicePayments.Add(row);added++;
                     if(SelectedNoInvoice==null)SelectedNoInvoice=row;
                 }
-                catch(Exception ex){Issues.Add(new(file.Origin,"截图读取失败："+UserMessage.From(ex),file.Path,ProblemSeverity.Error));LocalFiles.Log("无票截图导入失败",ex);}
+                catch(Exception ex){Issues.Add(new(file.Origin,"截图读取失败："+UserMessage.From(ex),file.Path,ProblemSeverity.Error,InvoicePurposes.NoInvoice));LocalFiles.Log("无票截图导入失败",ex);}
             }
             // 提示文案：被拦截清单已记入「读取与识别异常」弹框（黄色），底部 Notice 不再罗列文件名避免过长；
             // OCR 降级 → 说明未识别；否则原提示。
@@ -339,7 +339,7 @@ public sealed partial class MainViewModel
     {
         LocalFiles.Log("报销单导出失败",ex);if(_shuttingDown)return;
         var message=UserMessage.From(ex);Notice="报销单未能导出："+message;
-        Issues.Add(new("本次报销单导出",message,target));End("导出失败，未发布结果文件",showExistingIssues:false);
+        Issues.Add(new("本次报销单导出",message,target,Purpose:""));End("导出失败，未发布结果文件",showExistingIssues:false);
         ExportFailed?.Invoke("报销单未能导出，未生成新的成功文件。\n\n"+message);
     }
     private int _previewGeneration;

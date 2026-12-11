@@ -148,8 +148,9 @@ internal static class EngineChecks
                 if (File.Exists(nImg1) && File.Exists(nImg2))
                 {
                     var noList = new List<NoInvoicePayment> {
-                        new(nImg1, "NIMG1", "2025-07-12", "交通票据", 60m, true),
-                        new(nImg2, "NIMG2", "2025-07-13", "其他费用", 40m, true),
+                        // 带 Note：模拟截图识别出的「付款方留言/备注」，用于校验导出时写入可见「备注」列
+                        new(nImg1, "NIMG1", "2025-07-12", "交通票据", 60m, true, Note:"淮北到周口顺风车费用"),
+                        new(nImg2, "NIMG2", "2025-07-13", "其他费用", 40m, true, Note:"购买打印纸"),
                     };
                     var sub100 = subOver with { Sha256 = "HASH_B3", Number = "SUB100", Amount = 100m };
                     var targetNo = Path.Combine(request.WorkDirectory, "proto-uninvoiced.xlsx");
@@ -169,6 +170,15 @@ internal static class EngineChecks
                         SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + (tr + 1)), 100m), "未开票：新开票 F=有效替票 100"); protoPassed++;
                         SelfTests.Assert(cNo.GetValueOrDefault("E" + (tr + 2)) == "应付款", "未开票：E(tr+2)=应付款"); protoPassed++;
                         SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + (tr + 2)), 0m), "未开票：应付款 F=无票应付 0"); protoPassed++;
+                        // 需求：导出未开票报销单时，把截图识别的备注写入可见「备注」列；按表头定位列，不硬编码列号
+                        var noteCell = cNo.FirstOrDefault(kv => kv.Value == "备注");
+                        string noteCol = noteCell.Key is not null ? new string(noteCell.Key.Where(char.IsLetter).ToArray()) : "";
+                        SelfTests.Assert(noteCol.Length > 0, "未开票：模板存在「备注」列表头"); protoPassed++;
+                        if (noteCol.Length > 0)
+                        {
+                            SelfTests.Assert((cNo.GetValueOrDefault(noteCol + "13") ?? "").Contains("顺风车"), "未开票：7-12 备注列写入识别备注"); protoPassed++;
+                            SelfTests.Assert((cNo.GetValueOrDefault(noteCol + "14") ?? "").Contains("打印纸"), "未开票：7-13 备注列写入识别备注"); protoPassed++;
+                        }
                         // CW_NOPAY: JSON 元数据：找到前缀单元格拼接去前缀，解析记录数与金额
                         var nopayRaw = string.Concat(cNo.Where(kv => kv.Value.StartsWith("CW_NOPAY:")).OrderBy(kv => kv.Key).Select(kv => kv.Value["CW_NOPAY:".Length..]));
                         SelfTests.Assert(nopayRaw.Length > 0, "未开票：存在 CW_NOPAY: 前缀单元格"); protoPassed++;

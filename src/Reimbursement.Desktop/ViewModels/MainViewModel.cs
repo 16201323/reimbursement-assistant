@@ -53,6 +53,9 @@ public sealed partial class MainViewModel : ObservableObject
     public int ExcludedCount => Invoices.Count(i => !i.IsIncluded);
     public int ProblemCount => Invoices.Count(i => !i.IsHistorical && !i.IsEligible);
     public string VisibleCountText => $"显示 {VisibleInvoices.Cast<object>().Count()} / {Invoices.Count(r => r.Purpose == ActivePurpose)} 张";
+    // 异常入口角标：数量用于主界面「异常详情」按钮上的红色徽章，>0 时显示
+    public int IssueCount => Issues.Count;
+    public bool HasIssues => Issues.Count > 0;
     public string TotalText => $"¥{TotalAmount:N2}";
     public string SummaryText => IsAppend ? $"历史 {HistoryCount} 张 / ¥{HistoryAmount:N2}　 本次 {SelectedCount} 张 / ¥{SelectedAmount:N2}　 可报销 {EligibleCount} 张　 未纳入 {ExcludedCount} 张" : $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未纳入 {ExcludedCount} 张";
     public string TotalLabel => $"应发金额 · {TotalCount} 张";
@@ -102,6 +105,8 @@ public sealed partial class MainViewModel : ObservableObject
         VisibleInvoices = CollectionViewSource.GetDefaultView(Invoices);
         VisibleInvoices.Filter = item => item is InvoiceRow row && IsVisibleRow(row);
         InitializeNoInvoice();
+        // 异常集合变化时刷新入口角标（数量与可见性）
+        Issues.CollectionChanged += (_, _) => { Notify(nameof(IssueCount)); Notify(nameof(HasIssues)); };
         NewCommand = new(_ => RequestNew(), _ => !IsBusy && !IsCorrecting);
         ImportCommand = new(p => { if(!IsDemo){ImportRequested?.Invoke(p as string);return;} LoadScenario("处理中"); Notice = "导入演示已启动，没有读取任何实际文件。"; }, _ => CanImport);
         AppendCommand = new(_ => { if(IsDemo)LoadScenario("追加模式");else AppendRequested?.Invoke(); }, _ => !IsBusy && !IsCorrecting);

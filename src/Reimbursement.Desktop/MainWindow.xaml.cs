@@ -46,7 +46,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Model.ExportStarted += () => { _pendingIssuesDialog?.Abort();_pendingIssuesDialog=null;_errorsWindow?.Close(); };
         Model.ExportCompleted += (path,elapsed)=>{ new Views.ExportCompletedWindow(path,elapsed){Owner=this}.ShowDialog(); ReactivateOwner(); };
         Model.ExportFailed += message => Views.AppDialog.Show(this,message,"报销单导出失败",MessageBoxButton.OK,MessageBoxImage.Error);
-        Model.IssuesChanged += () => { if(!IsVisible)return;_pendingIssuesDialog?.Abort();_pendingIssuesDialog=Dispatcher.BeginInvoke(new Action(()=>{_pendingIssuesDialog=null;Errors_Click(this,new RoutedEventArgs());})); };
+        // 降低打扰：异常窗口已打开时由其自身订阅集合变化静默刷新，不再重开/抢焦点；仅未打开时才弹出
+        Model.IssuesChanged += () => { if(!IsVisible)return; if(_errorsWindow is {IsVisible:true})return; _pendingIssuesDialog?.Abort();_pendingIssuesDialog=Dispatcher.BeginInvoke(new Action(()=>{_pendingIssuesDialog=null;Errors_Click(this,new RoutedEventArgs());})); };
         // 无票预览：换图时自动适合窗口；用户手动缩放后退出适合模式
         Model.PropertyChanged += MainModel_PropertyChanged;
 
@@ -154,27 +155,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if(!Model.IsDemo)
         {
+            // 已打开则仅激活（不重建）；否则创建新的异常详情窗口（带页签/等级筛选、搜索、分组、定位等）
             if(_errorsWindow is {IsVisible:true}){_errorsWindow.Activate();return;}
-            _errorsWindow=new Window{Title="读取与识别异常",Width=720,Height=440,WindowStartupLocation=WindowStartupLocation.CenterOwner}; Views.AppDialog.Own(this,_errorsWindow);
-            Views.DialogTheme.Apply(_errorsWindow);
-            var root=new DockPanel{Margin=new Thickness(20)};var list=new ListBox{ItemsSource=Model.Issues,Background=(System.Windows.Media.Brush)FindResource("SurfaceBrush"),Foreground=(System.Windows.Media.Brush)FindResource("InkBrush")};
-            if(Model.Issues.Count==0)list.ItemsSource=new[]{new ImportProblem("暂无读取与识别错误","重复或非本月发票可在列表中点击查看原因。",null)};
-            // 按 Severity 着色：Warning（被拦截图等）=黄色系，Error（识别失败/文件异常）=红色系
-            var itemStyle=new Style(typeof(TextBlock));
-            var warnTrigger=new System.Windows.DataTrigger{Binding=new System.Windows.Data.Binding(nameof(ImportProblem.Severity)),Value=ProblemSeverity.Warning};
-            warnTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty,new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED,0xC3,0x89))));
-            var errTrigger=new System.Windows.DataTrigger{Binding=new System.Windows.Data.Binding(nameof(ImportProblem.Severity)),Value=ProblemSeverity.Error};
-            errTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty,new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF,0x7A,0x7A))));
-            itemStyle.Triggers.Add(warnTrigger);itemStyle.Triggers.Add(errTrigger);
-            var template=new DataTemplate(typeof(ImportProblem));var panel=new FrameworkElementFactory(typeof(StackPanel));
-            foreach(var property in new[]{nameof(ImportProblem.Origin),nameof(ImportProblem.Message),nameof(ImportProblem.Path)})
-            {
-                var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(property));text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);text.SetValue(TextBlock.MarginProperty,new Thickness(0,3,0,3));text.SetValue(FrameworkElement.StyleProperty,itemStyle);panel.AppendChild(text);
-            }
-            template.VisualTree=panel;list.ItemTemplate=template;
-            var actions=new WrapPanel();DockPanel.SetDock(actions,Dock.Bottom);
-            foreach(var folder in new[]{false,true}){var button=new Wpf.Ui.Controls.Button{Content=folder?"打开所在文件夹":"打开文件",Margin=new Thickness(0,12,10,0)};button.Click+=(_,_)=>{try{Services.LocalFiles.Open((list.SelectedItem as ImportProblem)?.Path,folder);}catch(Exception ex){Views.AppDialog.Show(_errorsWindow,Services.UserMessage.From(ex));}};actions.Children.Add(button);}
-            root.Children.Add(actions);root.Children.Add(list);_errorsWindow.Content=root;_errorsWindow.Show();return;
+            _errorsWindow=new Views.IssuesWindow(Model,this){Owner=this};
+            _errorsWindow.Show();return;
         }
         var rows = Model.Invoices.Where(i => !i.IsEligible && !i.IsHistorical).ToList();
         var window = new Window { Title = "异常详情 · 模拟数据", Width = 660, Height = 460, WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = FontFamily, FontSize = 14 };

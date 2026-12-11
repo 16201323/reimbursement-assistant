@@ -85,4 +85,44 @@ public sealed partial class MainViewModel
     private bool IsVisibleRow(InvoiceRow row) => !IsNoInvoice && row.Purpose == ActivePurpose && (IsSubstitute || Category == "全部" || row.Category == Category);
     // 由无票页签逻辑在集合/确认状态变化时调用，刷新无票合计与底部汇总
     internal void UpdateNoInvoiceAmount(decimal value) { _noInvoiceAmount = value; Refresh(); }
+
+    // 页签显示名（异常弹窗用）：空串视为「通用」（跨页签异常，如导出失败）
+    public static string PurposeLabel(string? purpose) => purpose switch
+    {
+        InvoicePurposes.Monthly => "月度报销",
+        InvoicePurposes.Substitute => "公司替票",
+        InvoicePurposes.NoInvoice => "无票报销",
+        _ => "通用"
+    };
+    // 页签分组/筛选的固定顺序：月度 → 替票 → 无票 → 通用
+    public static readonly string[] PurposeOrder = [InvoicePurposes.Monthly, InvoicePurposes.Substitute, InvoicePurposes.NoInvoice, ""];
+
+    // 异常弹窗「定位」：按异常所属页签切到对应列表并选中该文件；匹配不到行也至少切到对应页签，方便核对。
+    public void FocusProblem(ImportProblem p)
+    {
+        if (p.Purpose == InvoicePurposes.NoInvoice)
+        {
+            ActivePurpose = InvoicePurposes.NoInvoice;
+            if (!string.IsNullOrEmpty(p.Path))
+            {
+                var row = NoInvoicePayments.FirstOrDefault(r =>
+                    string.Equals(r.StoredPath, p.Path, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(r.Origin, p.Path, StringComparison.OrdinalIgnoreCase));
+                if (row != null) SelectedNoInvoice = row;
+            }
+            return;
+        }
+        if (p.Purpose == InvoicePurposes.Monthly || p.Purpose == InvoicePurposes.Substitute)
+        {
+            ActivePurpose = p.Purpose;
+            if (!string.IsNullOrEmpty(p.Path))
+            {
+                var row = Invoices.FirstOrDefault(r =>
+                    string.Equals(r.OriginalPath, p.Path, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(r.Source, p.Path, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(r.FileName, p.Path, StringComparison.OrdinalIgnoreCase));
+                if (row != null) SelectedInvoice = row;
+            }
+        }
+    }
 }

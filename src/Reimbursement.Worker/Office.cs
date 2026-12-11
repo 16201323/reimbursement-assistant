@@ -228,6 +228,24 @@ internal static class Office
         for(int row=2;row<=days+1;row++)sNo.Cells[row,6].Formula=$"=SUM(B{row}:E{row})";
         for(int col=2;col<=6;col++){var letter=WorkbookPackage.Column(col);sNo.Cells[days+2,col].Formula=$"=SUM({letter}2:{letter}{days+1})";}
         sNo.Range[$"B2:F{days+2}"].NumberFormat="0.00";
+        // 备注列：把当日已确认无票记录的「备注」（付款方留言等，来自截图识别）写入模板「备注」列（通常为 S 列），
+        // 让打印出的报销单也能看到每笔用途说明；按表头「备注」定位列，找不到则跳过（兼容模板变体，不破坏布局）。
+        int noteCol = 0;
+        for (int c = 1; c <= 40; c++) { if (Convert.ToString(sNo.Cells[1, c].Value2) == "备注") { noteCol = c; break; } }
+        if (noteCol > 0)
+        {
+            sNo.Range[sNo.Cells[2, noteCol], sNo.Cells[days + 1, noteCol]].ClearContents();
+            foreach (var g in confirmed.GroupBy(n => n.Date).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var date = DateTime.ParseExact(g.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (date.Year != month.Year || date.Month != month.Month) continue;
+                var notes = g.Select(x => x.Note).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal).ToList();
+                if (notes.Count == 0) continue;
+                var cell = sNo.Cells[date.Day + 1, noteCol];
+                cell.Value2 = string.Join("\n", notes);
+                cell.WrapText = true;
+            }
+        }
         // 尾部：Row days+3 新开票=有效替票额；Row days+4 应付款=无票应付（无票-有效替票，下限 0）
         sNo.Cells[days+3,5].Value2="新开票";
         sNo.Cells[days+3,6].Value2=(double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal,noInvoiceTotal),2,MidpointRounding.AwayFromZero);

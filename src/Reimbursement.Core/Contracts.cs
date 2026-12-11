@@ -31,7 +31,8 @@ public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs 
     bool ImagesOnly = false, string ExportMode = "all", List<NoInvoicePayment>? NoInvoicePayments = null);
 // 异常级别：Warning=黄色警示（如被拦截的截图，员工可核对），Error=红色错误（如发票识别失败/文件异常）
 public enum ProblemSeverity { Warning, Error }
-public record ImportProblem(string Origin, string Message, string? Path = null, ProblemSeverity Severity = ProblemSeverity.Warning);
+// Origin=来源/文件名（展示用）；Purpose=所属页签（InvoicePurposes 常量，空串=通用/跨页签），供异常弹窗按页签筛选与定位
+public record ImportProblem(string Origin, string Message, string? Path = null, ProblemSeverity Severity = ProblemSeverity.Warning, string Purpose = "");
 public record FinanceInvoiceMetadata(string Number, string Seller, decimal? Amount);
 public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
