@@ -256,6 +256,45 @@ internal static class OcrFilterChecks
             Expect(e2.Note == "潍坊卸车费", $"备注提取不对，实际：{e2.Note}");
         });
 
+        Check("备注：双列布局按位置配对取真实值（不取标签）——模拟 image52/image20 版面", () =>
+        {
+            // 微信详情页是左标签列 / 右值列，标签与值同行同 Y；紧凑文本里两者不相邻，
+            // 纯文本会取到标签本身。构造与真实 OCR 一致的行/词位置（坐标取自本机探针），验证位置配对。
+            // image52：标签「付款方留言」(Y=868) → 右列同 Y 值「潍坊卸车费」
+            var lines52 = new List<PaymentInfoExtractor.OcrLine>
+            {
+                Line("当前状态", Tok("当",100,700), Tok("前",139,700), Tok("状",181,700), Tok("态",223,700)),
+                Line("收款方备注", Tok("收",99,784), Tok("款",139,784), Tok("方",181,784), Tok("备",223,784), Tok("注",265,784)),
+                Line("付款方留言", Tok("付",97,868), Tok("款",139,868), Tok("方",181,868), Tok("留",224,868), Tok("言",264,868)),
+                Line("支付方式", Tok("支",98,952), Tok("付",138,952), Tok("方",181,952), Tok("式",223,952)),
+                Line("支付成功", Tok("支",359,700), Tok("付",399,700), Tok("成",442,700), Tok("功",484,700)),
+                Line("二维码收款", Tok("二",359,784), Tok("维",400,784), Tok("码",441,784), Tok("收",485,784), Tok("款",525,784)),
+                Line("潍坊卸车费", Tok("潍",358,868), Tok("坊",400,868), Tok("卸",442,868), Tok("车",485,868), Tok("费",526,868)),
+                Line("农业银行储蓄卡", Tok("农",359,952), Tok("业",400,952), Tok("银",442,952), Tok("行",483,952)),
+            };
+            var e52 = PaymentInfoExtractor.Extract(FxWechatTransfer52, lines52);
+            Expect(e52.Note == "潍坊卸车费", $"image52 备注应为「潍坊卸车费」，实际：{e52.Note}");
+
+            // image20：OCR 把「付款方留言」漏读成「付款方留」(Y=1187) → 仍应取到右列同 Y 值「淮北到周囗顺风车费用」
+            var lines20 = new List<PaymentInfoExtractor.OcrLine>
+            {
+                Line("当前状态", Tok("当",100,1020), Tok("前",139,1020), Tok("状",181,1020), Tok("态",223,1020)),
+                Line("收款方备注", Tok("收",99,1104), Tok("款",139,1104), Tok("方",181,1104), Tok("备",223,1104), Tok("注",264,1104)),
+                Line("付款方留", Tok("付",97,1187), Tok("款",139,1187), Tok("方",181,1187), Tok("留",224,1187)),
+                Line("支付方式", Tok("支",98,1271), Tok("付",138,1271), Tok("方",181,1271), Tok("式",223,1271)),
+                Line("支付成功", Tok("支",359,1019), Tok("付",399,1019), Tok("成",442,1019), Tok("功",484,1020)),
+                Line("二维码收款", Tok("二",359,1108), Tok("维",400,1103), Tok("码",441,1105), Tok("收",485,1103), Tok("款",525,1103)),
+                Line("淮北到周囗顺风车费用", Tok("淮",359,1187), Tok("北",400,1187), Tok("到",442,1187), Tok("周",484,1189), Tok("囗",528,1191), Tok("顺",567,1188), Tok("风",609,1189), Tok("车",651,1187), Tok("费",693,1187), Tok("用",734,1189)),
+                Line("农业银行储蓄卡", Tok("农",359,1271), Tok("业",400,1272), Tok("银",442,1272), Tok("行",484,1272)),
+            };
+            var e20 = PaymentInfoExtractor.Extract(FxWechatTransfer20, lines20);
+            Expect(e20.Note == "淮北到周囗顺风车费用", $"image20 备注应为「淮北到周囗顺风车费用」，实际：{e20.Note}");
+
+            // 无位置信息时降级纯文本：单列相邻布局应仍取到值（回归原逻辑）
+            var eSingle = PaymentInfoExtractor.Extract("一700．00 付款方备注 潍坊卸车费 转账时间 2026年11月20日", null);
+            Expect(eSingle.Note == "潍坊卸车费", $"单列备注应为「潍坊卸车费」，实际：{eSingle.Note}");
+        });
+
         Check("真实 OCR 夹具 image20：微信转账详情（转账时间）放行，金额300/日期2026-11-09/顺风车→交通票据", () =>
         {
             Expect(PaymentBillClassifier.Classify(FxWechatTransfer20).Accepted, "image20 应放行（不在黑名单）");
@@ -352,8 +391,41 @@ internal static class OcrFilterChecks
             }
         }
 
+        // ========== 5) 可选：真实样本备注回归（image20/image52，引擎/样本缺失则 SKIP，不 FAIL） ==========
+        // 端到端走 NoInvoiceImageGate → PaymentInfoExtractor 的位置配对路径，验证真实截图备注取到值而非标签。
+        var sampleRoot = ResolveSampleDir();
+        if (sampleRoot is not null)
+        {
+            var wlDir = Path.Combine(Directory.GetParent(sampleRoot)!.FullName, "李富2026年11月报销-无票截图");
+            var img20 = Path.Combine(wlDir, "image20.png");
+            var img52 = Path.Combine(wlDir, "image52.png");
+            if (File.Exists(img20) && File.Exists(img52))
+            {
+                var noteResult = await NoInvoiceImageGate.Shared.FilterAsync(new[] { img20, img52 }, CancellationToken.None);
+                if (noteResult.EngineAvailable)
+                {
+                    Check("真实样本：image20/image52 备注提取到付款方留言真实值（非标签文本）", () =>
+                    {
+                        noteResult.Decisions.TryGetValue(img20, out var d20);
+                        Expect(d20 is not null && d20.Accepted, "image20 应被放行");
+                        Expect(d20!.Note == "淮北到周囗顺风车费用", $"image20 备注应为「淮北到周囗顺风车费用」，实际：{d20.Note}");
+                        noteResult.Decisions.TryGetValue(img52, out var d52);
+                        Expect(d52 is not null && d52.Accepted, "image52 应被放行");
+                        Expect(d52!.Note == "潍坊卸车费", $"image52 备注应为「潍坊卸车费」，实际：{d52.Note}");
+                    });
+                }
+                else output.AppendLine("SKIP 真实样本备注回归：OCR 引擎不可用");
+            }
+        }
+
         return (failures, output.ToString());
     }
+
+    // 构造 OCR 词/行快照的简写（仅自检用，坐标来自本机 WinRT OCR 探针）
+    private static PaymentInfoExtractor.OcrToken Tok(string text, double x, double y, double w = 40, double h = 38)
+        => new(text, x, y, w, h);
+    private static PaymentInfoExtractor.OcrLine Line(string text, params PaymentInfoExtractor.OcrToken[] words)
+        => new(text, words);
 
     /// <summary>定位真实样本目录：优先环境变量，否则从运行目录向上找「报销单模板」。</summary>
     private static string? ResolveSampleDir()

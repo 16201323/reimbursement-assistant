@@ -15,6 +15,11 @@ internal static class PaymentInfoExtractor
 {
     public sealed record Extracted(DateTime? Date, decimal? Amount, string Category, string Note);
 
+    // 位置敏感提取所需的 OCR 词/行快照：由调用方（NoInvoiceImageGate）从 WinRT OcrResult 构造。
+    // 仅用于双列布局（微信账单详情）的标签/值按位置配对；纯文本降级路径不依赖。
+    internal sealed record OcrToken(string Text, double X, double Y, double W, double H);
+    internal sealed record OcrLine(string Text, IReadOnlyList<OcrToken> Words);
+
     // 金额：前导引号可为 - / − / 一 / ¥；整数部分 1~6 位；小数分隔符可为 . / ． / ·；恰好两位小数。
     private static readonly Regex AmountRx = new(@"[-−一¥]\s*(\d{1,6})\s*[.．·]\s*(\d{2})", RegexOptions.Compiled);
     // 日期 A：2026-12-09（连字符常被 OCR 读成「一」）
@@ -43,11 +48,14 @@ internal static class PaymentInfoExtractor
     private static readonly string[] NoteLabels = ["付款方留言", "付款方备注", "备注"];
     private static readonly string[] NoteStopLabels = ["收款方", "转账时间", "支付时间", "交易时间", "商户", "当前状态", "支付方式", "付款方式"];
 
-    public static Extracted Extract(string? ocrText)
+    public static Extracted Extract(string? ocrText) => Extract(ocrText, null);
+
+    /// <summary>带 OCR 位置信息的提取：lines 非空时备注优先按版面位置配对（见 FindNoteByPosition）。</summary>
+    public static Extracted Extract(string? ocrText, IReadOnlyList<OcrLine>? lines)
     {
         var text = string.IsNullOrEmpty(ocrText) ? "" : Regex.Replace(ocrText, @"\s+", "");
         if (text.Length == 0) return new Extracted(null, null, "", "");
-        return new Extracted(FindDate(text), FindAmount(text), FindCategory(text), FindNote(text));
+        return new Extracted(FindDate(text), FindAmount(text), FindCategory(text), FindNote(text, lines));
     }
 
     /// <summary>优先取「支付时间/转账时间/交易时间」之后出现的日期（更可能是本笔交易时间），找不到再回退全文。</summary>
@@ -101,15 +109,78 @@ internal static class PaymentInfoExtractor
     }
 
     /// <summary>
-    /// 提取付款方留言/备注内容：既参与消费类别判断（备注文字也在 OCR 全文里被 FindCategory 扫描），
-    /// 也透传到无票行的备注列。取第一个备注标签后到下一个已知字段标签之间的文本，截断 40 字防 OCR 串扰。
+    /// 提取备注（付款方留言/备注）内容：既参与消费类别判断（备注文字也在 OCR 全文里被 FindCategory 扫描），
+    /// 也透传到无票行备注列与导出。双列详情页优先按版面位置配对，单列降级走纯文本。
     /// </summary>
-    private static string FindNote(string text)
+    private static string FindNote(string text, IReadOnlyList<OcrLine>? lines)
+    {
+        // 优先按位置配对：微信等双列详情页里，标签列与值列分列两侧、同行同 Y，
+        // 紧凑文本中标签和值不相邻，纯文本找不到真实值（旧逻辑会取到标签本身，如「付款方留言」）。
+        if (lines is { Count: > 0 })
+        {
+            var note = FindNoteByPosition(lines);
+            if (!string.IsNullOrEmpty(note)) return note;
+        }
+        // 降级：单列布局（支付宝等，标签与值在文本中相邻）走纯文本。
+        return FindNoteFromText(text);
+    }
+
+    /// <summary>
+    /// 按位置配对备注：找左列「付款方留言/付款方备注/备注」标签行的 Y 区间，
+    /// 取该行右侧、同 Y 区间的值词拼接。标签/值分列的 X 边界由标签行自身右边缘自适应决定，
+    /// 不写死像素阈值，兼容不同截图尺寸。
+    /// </summary>
+    private static string FindNoteByPosition(IReadOnlyList<OcrLine> lines)
+    {
+        // 1) 定位标签行：行文本（去空白）以「付款方」开头（覆盖付款方留言/付款方备注，
+        //    以及 OCR 偶发漏字的「付款方留」），或恰好等于「备注」。
+        //    不用子串匹配「备注」，避免把「收款方备注」误当成备注标签。
+        OcrLine? labelLine = null;
+        foreach (var line in lines)
+        {
+            if (line.Words.Count == 0) continue;
+            var compact = Regex.Replace(line.Text, @"\s+", "");
+            if (compact.StartsWith("付款方", StringComparison.Ordinal) || compact == "备注")
+            {
+                labelLine = line;
+                break;
+            }
+        }
+        if (labelLine is null) return "";
+
+        // 标签行的 Y 区间与右边缘（自适应不同截图尺寸）
+        double yTop = labelLine.Words.Min(w => w.Y);
+        double yBottom = labelLine.Words.Max(w => w.Y + w.H);
+        double rowH = yBottom - yTop;
+        double labelRight = labelLine.Words.Max(w => w.X + w.W);
+        if (rowH <= 0) return "";
+
+        // 2) 取与标签行同 Y 区间（重叠≥行高 50%）、且在标签右侧的词，按 X 升序拼接（去词间空白）。
+        var valueWords = lines
+            .SelectMany(l => l.Words)
+            .Where(w => w.X >= labelRight)
+            .Where(w =>
+            {
+                var overlap = Math.Min(w.Y + w.H, yBottom) - Math.Max(w.Y, yTop);
+                return overlap > 0 && overlap >= Math.Min(w.H, rowH) * 0.5;
+            })
+            .OrderBy(w => w.X)
+            .Select(w => w.Text)
+            .ToList();
+        if (valueWords.Count == 0) return "";
+        var note = string.Concat(valueWords);
+        return note.Length > 40 ? note[..40] : note;
+    }
+
+    /// <summary>纯文本降级：取第一个备注标签后到下一个已知字段标签之间的文本，截断 40 字防 OCR 串扰。</summary>
+    private static string FindNoteFromText(string text)
     {
         foreach (var label in NoteLabels)
         {
             var idx = text.IndexOf(label, StringComparison.Ordinal);
             if (idx < 0) continue;
+            // 「备注」可能是「收款方备注/付款方备注」的子串：前一字符是「方」时跳过，避免误匹配。
+            if (label == "备注" && idx > 0 && text[idx - 1] == '方') continue;
             var start = idx + label.Length;
             var end = text.Length;
             foreach (var stop in NoteStopLabels)

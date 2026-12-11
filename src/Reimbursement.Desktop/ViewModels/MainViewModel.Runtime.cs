@@ -209,8 +209,8 @@ public sealed partial class MainViewModel
                 {
                     rejected++;
                     var origin=string.IsNullOrEmpty(file.Origin)?Path.GetFileName(file.Path):file.Origin;
-                    var reason=decision?.Reason??"无法识别截图内容";
-                    Issues.Add(new ImportProblem(origin,$"{reason}，已自动从无票导入排除（仅微信/支付宝付款账单截图可导入）。",file.Path,Purpose:InvoicePurposes.NoInvoice));
+                    // 原因文案精简：非付款账单（发票/客票/列表/流水等被闸门拒收的图统一显示此项，避免冗长）
+                    Issues.Add(new ImportProblem(origin,"非付款账单",file.Path,Purpose:InvoicePurposes.NoInvoice));
                     continue;
                 }
                 try

@@ -114,7 +114,12 @@ internal sealed class IssuesWindow : Window
         searchHost.Children.Add(_searchBox);
         row2.Children.Add(searchHost);
 
-        var copyAll = new Wpf.Ui.Controls.Button { Content = "复制全部", Padding = new Thickness(12, 5, 12, 5) };
+        var copyAll = new Wpf.Ui.Controls.Button
+        {
+            Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.Copy24),
+            ToolTip = "复制全部可见异常",
+            Style = TryFindResource("IconButton") as Style,
+        };
         copyAll.Click += (_, _) => CopyAll();
         DockPanel.SetDock(copyAll, Dock.Right); row2.Children.Add(copyAll);
         filterBar.Children.Add(row2);
@@ -217,12 +222,12 @@ internal sealed class IssuesWindow : Window
         top.Children.Add(origin);
 
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        AddAction(actions, "定位", () => { _vm.FocusProblem(p); _owner.Activate(); Close(); });
-        AddAction(actions, "复制", () => SetClipboard(FormatIssue(p)));
+        AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Target24, "定位到列表中的该项", () => { _vm.FocusProblem(p); _owner.Activate(); Close(); });
+        AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Copy24, "复制此条异常", () => SetClipboard(FormatIssue(p)));
         if (!string.IsNullOrEmpty(p.Path))
         {
-            AddAction(actions, "打开文件", () => { try { LocalFiles.Open(p.Path, false); } catch (Exception ex) { AppDialog.Show(this, UserMessage.From(ex), "无法打开"); } });
-            AddAction(actions, "打开文件夹", () => { try { LocalFiles.Open(p.Path, true); } catch (Exception ex) { AppDialog.Show(this, UserMessage.From(ex), "无法打开"); } });
+            AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Document24, "打开截图文件", () => { try { LocalFiles.Open(p.Path, false); } catch (Exception ex) { AppDialog.Show(this, UserMessage.From(ex), "无法打开"); } });
+            AddAction(actions, Wpf.Ui.Controls.SymbolRegular.FolderOpen24, "在文件夹中显示", () => { try { LocalFiles.Open(p.Path, true); } catch (Exception ex) { AppDialog.Show(this, UserMessage.From(ex), "无法打开"); } });
         }
         DockPanel.SetDock(actions, Dock.Right); top.Children.Add(actions);
         stack.Children.Add(top);
@@ -241,9 +246,16 @@ internal sealed class IssuesWindow : Window
         return card;
     }
 
-    private static void AddAction(Panel host, string label, Action onClick)
+    // 紧凑图标按钮：复用全局 IconButton 样式（Padding 6 / 30x30 / 透明外观），仅显示图标 + 悬浮提示
+    private void AddAction(Panel host, Wpf.Ui.Controls.SymbolRegular icon, string tooltip, Action onClick)
     {
-        var b = new Wpf.Ui.Controls.Button { Content = label, Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(9, 2, 9, 2), MinWidth = 0, Height = 25 };
+        var b = new Wpf.Ui.Controls.Button
+        {
+            Icon = new Wpf.Ui.Controls.SymbolIcon(icon),
+            ToolTip = tooltip,
+            Margin = new Thickness(4, 0, 0, 0),
+            Style = TryFindResource("IconButton") as Style,
+        };
         b.Click += (_, _) => onClick();
         host.Children.Add(b);
     }
