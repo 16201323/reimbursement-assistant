@@ -59,6 +59,9 @@ public sealed class FinanceViewModel : ObservableObject
         ExportInvoiceCommand = new RelayCommand(async p => await SafeCommandAsync(() => PickAndExportInvoiceAsync(p as FinanceInvoiceRow)), p => !IsBusy && p is FinanceInvoiceRow { CanPreview: true });
         PrintInvoiceCommand = new RelayCommand(p => { if (p is FinanceInvoiceRow row) InvoicePrintRequested?.Invoke(row); }, p => !IsBusy && p is FinanceInvoiceRow { CanPreview: true });
         PreviewShotCommand = new RelayCommand(p => ShotPreviewRequested?.Invoke(p as FinanceShotRow), p => !IsBusy && p is FinanceShotRow { CanPreview: true });
+        // Task 7：截图导出——单张（截图明细行操作列）与批量（工具栏，对所选报销单）
+        ExportShotCommand = new RelayCommand(async p => await SafeCommandAsync(() => PickAndExportShotAsync(p as FinanceShotRow)), p => !IsBusy && p is FinanceShotRow { CanPreview: true });
+        ExportShotsSelectedCommand = new RelayCommand(async _ => await SafeCommandAsync(ExportShotsSelectedAsync), _ => !IsBusy && Reimbursements.Any(r => r.IsSelected && r.CanOperate));
         CancelCommand = new RelayCommand(_ => _operation?.Cancel(), _ => IsBusy);
         Reimbursements.CollectionChanged += (_, e) =>
         {
@@ -90,6 +93,8 @@ public sealed class FinanceViewModel : ObservableObject
     public RelayCommand ExportInvoiceCommand { get; }
     public RelayCommand PrintInvoiceCommand { get; }
     public RelayCommand PreviewShotCommand { get; }   // Task 5：预览单张无票截图
+    public RelayCommand ExportShotCommand { get; }          // Task 7：导出单张无票截图
+    public RelayCommand ExportShotsSelectedCommand { get; } // Task 7：批量导出所选报销单的无票截图
     public RelayCommand CancelCommand { get; }
 
     public event Action<FinanceInvoiceRow?>? PreviewRequested;
@@ -414,6 +419,102 @@ public sealed class FinanceViewModel : ObservableObject
     {
         foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         return string.IsNullOrWhiteSpace(name) ? "报销单" : name;
+    }
+
+    // ===== Task 7：截图导出 =====
+    // 纯函数：从提取文件中筛选 Kind=Shot 的截图，保持原顺序；供批量导出与测试复用，不触碰文件 IO。
+    internal static List<(string sourcePath, string sha256)> CollectShots(IEnumerable<DiscoveredFile> files)
+        => files.Where(f => f.Kind == FinanceFileKinds.Shot)
+                .Select(f => (f.Path, f.Sha256))
+                .ToList();
+
+    // 纯函数：单张截图导出建议文件名（不含目录）。格式：{报销单名}_截图{序号}_{日期}.{原扩展名}；非法字符替换为下划线。
+    internal static string ShotSuggestedName(FinanceShotRow shot, string rowFileName)
+    {
+        var ext = Path.GetExtension(shot.ImagePath ?? "");
+        if (string.IsNullOrEmpty(ext)) ext = ".png";
+        var baseName = SanitizeFileName(Path.GetFileNameWithoutExtension(rowFileName));
+        var date = string.IsNullOrEmpty(shot.Date) || shot.Date == "—" ? "无日期" : shot.Date;
+        return SanitizeFileName($"{baseName}_截图{shot.Index}_{date}") + ext;
+    }
+
+    // 单张截图导出：弹保存对话框选目标路径；导出前校验缓存文件 hash 与 meta 一致（防篡改），再复制。
+    private async Task PickAndExportShotAsync(FinanceShotRow? shot)
+    {
+        if (shot is not { CanPreview: true }) return;
+        var ext = Path.GetExtension(shot.ImagePath!);
+        if (string.IsNullOrEmpty(ext)) ext = ".png";
+        var filter = ext.TrimStart('.').ToUpperInvariant() switch
+        {
+            "PNG" => "PNG 图片|*.png",
+            "JPG" or "JPEG" => "JPEG 图片|*.jpg;*.jpeg",
+            "BMP" => "BMP 图片|*.bmp",
+            "GIF" => "GIF 图片|*.gif",
+            _ => "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.gif",
+        };
+        // 建议文件名用所属报销单名：截图明细来自当前选中行（VM.Shots 由 SelectedReimbursement 填充）
+        var ownerRow = SelectedReimbursement;
+        var picker = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出此张截图",
+            Filter = filter,
+            DefaultExt = ext,
+            AddExtension = true,
+            FileName = ShotSuggestedName(shot, ownerRow?.FileName ?? "报销单.xlsx"),
+            OverwritePrompt = true,
+        };
+        if (picker.ShowDialog(DialogOwner) != true) return;
+        await Task.Run(() =>
+        {
+            var actual = InvoicesHash(shot.ImagePath!);
+            if (!string.Equals(actual, shot.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("截图缓存校验失败，文件可能被篡改，请重新导入报销单");
+            File.Copy(shot.ImagePath!, picker.FileName, overwrite: true);
+        });
+        Notice = "已导出截图：" + picker.FileName;
+    }
+
+    // 批量导出所选报销单的全部无票截图到用户选择的目录；每份报销单建子文件夹，文件名复用 ShotSuggestedName。
+    private async Task ExportShotsSelectedAsync()
+    {
+        var rows = Reimbursements.Where(r => r.IsSelected && r.CanOperate).ToList();
+        if (rows.Count == 0) { Notice = "请先勾选报销单。"; return; }
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "选择截图导出目标文件夹" };
+        if (picker.ShowDialog(DialogOwner) != true) return;
+        Begin("导出截图");
+        int total = 0;
+        try
+        {
+            foreach (var row in rows)
+            {
+                if (row.ExtractedPdfs == null) await ExtractRowAsync(row);
+                var shots = CollectShots(row.ExtractedPdfs ?? []);
+                if (shots.Count == 0) continue;
+                var sub = Path.Combine(picker.FolderName, SanitizeFileName(Path.GetFileNameWithoutExtension(row.FileName)));
+                Directory.CreateDirectory(sub);
+                var metaList = row.NoInvoiceMeta ?? [];
+                foreach (var (src, sha) in shots)
+                {
+                    if (!File.Exists(src)) throw new InvalidDataException("截图缓存缺失，请重新导入报销单");
+                    // 防篡改：导出前逐张校验缓存文件实际 hash 与 meta 记录一致
+                    if (!string.IsNullOrEmpty(sha) &&
+                        !string.Equals(InvoicesHash(src), sha, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("截图缓存校验失败，文件可能被篡改，请重新导入报销单");
+                    // 用 meta 构造 FinanceShotRow 复用建议名（序号与右侧明细一致：meta 列表索引 +1）
+                    var meta = metaList.FirstOrDefault(m => string.Equals(m.Sha256, sha, StringComparison.OrdinalIgnoreCase));
+                    int idx = meta != null ? metaList.IndexOf(meta) + 1 : shots.IndexOf((src, sha)) + 1;
+                    var name = meta != null
+                        ? ShotSuggestedName(new FinanceShotRow { Index = idx, Date = meta.Date, ImagePath = src }, row.FileName)
+                        : Path.GetFileName(src);
+                    File.Copy(src, Path.Combine(sub, name), overwrite: true);
+                    total++;
+                }
+            }
+            Notice = total > 0 ? $"已导出 {total} 张截图到：{picker.FolderName}" : "所选报销单未提取到无票截图。";
+            End("导出完成");
+        }
+        catch (OperationCanceledException) { End("已取消导出"); }
+        catch (Exception ex) { Notice = UserMessage.From(ex); End("导出失败，请查看提示"); }
     }
 
     // ===== 打印（由 PrintService 完成；批量通过 PrintDialogRequested 让窗口弹选打印机对话框）=====

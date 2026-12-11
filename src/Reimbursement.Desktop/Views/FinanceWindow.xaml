@@ -33,6 +33,8 @@
    <ui:Button DockPanel.Dock="Left" Content="取消全选" Command="{Binding ClearSelectionCommand}" IsEnabled="{Binding CanImport}" Appearance="Transparent"/>
    <ui:Button DockPanel.Dock="Right" Content="打印所选报销单的发票 PDF" Icon="{ui:SymbolIcon Print24}" Command="{Binding PrintSelectedCommand}" Appearance="Primary" Background="#2365CD" Foreground="White" Padding="14,8" Margin="12,0,0,0" ToolTip="打印所选报销单内的全部发票 PDF"/>
    <ui:Button DockPanel.Dock="Right" Content="导出所选报销单的发票 PDF" Icon="{ui:SymbolIcon ArrowDownload24}" Command="{Binding ExportSelectedCommand}" Padding="14,8" ToolTip="导出所选报销单内的全部发票 PDF" Appearance="Primary" Background="#2365CD" Foreground="White"/>
+   <!-- Task 7：批量导出所选报销单的无票截图（按报销单建子文件夹，导出前逐张校验 hash 防篡改） -->
+   <ui:Button DockPanel.Dock="Right" Content="导出所选无票截图" Icon="{ui:SymbolIcon Image24}" Command="{Binding ExportShotsSelectedCommand}" Padding="14,8" Margin="12,0,0,0" ToolTip="导出所选报销单内的全部无票截图，按报销单建子文件夹" Background="#0F7C80" Foreground="White"/>
   </DockPanel>
   <Grid Grid.Row="3" Margin="24,0,24,0">
    <Grid.ColumnDefinitions><ColumnDefinition Width="0.85*" MinWidth="400"/><ColumnDefinition Width="16"/><ColumnDefinition Width="1.65*" MinWidth="420"/></Grid.ColumnDefinitions>
@@ -122,8 +124,10 @@
          <DataGridTextColumn Header="费用类别" Binding="{Binding Category}" Width="1.2*" MinWidth="90"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="6,0"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="ToolTip" Value="{Binding Category}"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
          <DataGridTextColumn Header="金额" Binding="{Binding AmountText}" Width="100"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0,8,0"/><Setter Property="FontWeight" Value="SemiBold"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
          <DataGridTemplateColumn Header="状态" Width="88"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border BorderBrush="{Binding StatusColor}" BorderThickness="1" CornerRadius="3" Padding="6,2" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-         <DataGridTemplateColumn Header="操作" Width="112"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+         <DataGridTemplateColumn Header="操作" Width="140"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
           <ui:Button Icon="{ui:SymbolIcon Eye24}" Style="{StaticResource IconButton}" ToolTip="预览此张截图" AutomationProperties.Name="预览此张截图" IsEnabled="{Binding CanPreview}" Command="{Binding DataContext.PreviewShotCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}"/>
+          <!-- Task 7：单张截图导出（导出前校验缓存 hash 防篡改） -->
+          <ui:Button Icon="{ui:SymbolIcon ArrowDownload24}" Style="{StaticResource IconButton}" ToolTip="导出此张截图" AutomationProperties.Name="导出此张截图" IsEnabled="{Binding CanPreview}" Command="{Binding DataContext.ExportShotCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" Margin="4,0,0,0"/>
          </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
         </DataGrid.Columns>
        </ui:DataGrid>

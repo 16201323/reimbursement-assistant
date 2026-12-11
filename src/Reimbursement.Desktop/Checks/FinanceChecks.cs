@@ -173,6 +173,22 @@ internal static class FinanceChecks
         var noInv = PrintService.CollectPrintPages([], t6shots, new PrintOptions(), fakePages);
         if (noInv.Count != 3) throw new InvalidOperationException($"纯无票全部应 3 页，实际 {noInv.Count}");
         for (int i = 0; i < noInv.Count; i++) if (!noInv[i].IsImage) throw new InvalidOperationException("纯无票不应含发票页");
+
+        // 4.4) Task 7：截图导出纯函数——CollectShots 按 Kind 过滤截图、保持顺序；ShotSuggestedName 生成建议文件名
+        var t7inv = new DiscoveredFile(@"C:\tmp\a.pdf", "test", [], "", Kind: FinanceFileKinds.Invoice);
+        var t7shot1 = new DiscoveredFile(@"C:\tmp\s1.png", "test", [], "HASH1", Kind: FinanceFileKinds.Shot);
+        var t7shot2 = new DiscoveredFile(@"C:\tmp\s2.jpg", "test", [], "HASH2", Kind: FinanceFileKinds.Shot);
+        var t7sub = new DiscoveredFile(@"C:\tmp\b.pdf", "test", [], "", Kind: FinanceFileKinds.Substitute);
+        var t7collected = FinanceViewModel.CollectShots(new[] { t7inv, t7shot1, t7sub, t7shot2 });
+        if (t7collected.Count != 2) throw new InvalidOperationException($"CollectShots 应 2 张截图，实际 {t7collected.Count}");
+        if (t7collected[0].sourcePath != @"C:\tmp\s1.png") throw new InvalidOperationException("CollectShots 顺序错误");
+        if (t7collected[0].sha256 != "HASH1") throw new InvalidOperationException("CollectShots sha256 丢失");
+        if (t7collected.Any(c => c.sourcePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("CollectShots 不应混入发票/替票 PDF");
+        var t7shotRow = new FinanceShotRow { Index = 3, Date = "2026-07-15", ImagePath = @"C:\tmp\s1.png" };
+        var t7name = FinanceViewModel.ShotSuggestedName(t7shotRow, "差旅.xlsx");
+        if (t7name != "差旅_截图3_2026-07-15.png") throw new InvalidOperationException($"ShotSuggestedName 错误：{t7name}");
+
         if (capture)
         {
             var fvm = (FinanceViewModel)finance.DataContext;
