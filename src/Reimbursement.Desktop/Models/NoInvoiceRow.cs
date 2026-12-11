@@ -26,6 +26,12 @@ public sealed class NoInvoiceRow : ObservableObject
     public string AmountText => $"¥{Amount:N2}";
     public string StatusText => Confirmed ? "已确认" : "待确认";
     public string ConfirmButtonText => Confirmed ? "取消确认" : "确认";
+    // 确认前置条件：付款日期、费用类别、金额三项都必须有效填写，缺一不可确认。
+    // （日期未填=DateTime.MinValue；类别留空；金额为 0 均视为未填齐）
+    public bool IsReadyToConfirm => Date != DateTime.MinValue && !string.IsNullOrWhiteSpace(Category) && Amount > 0m;
+    // 能否切换确认态：已确认的行始终允许「取消确认」；未确认行需三项齐全才能确认。
+    // 供网格内「确认」勾选框与按钮门控，避免未填齐的截图被计入报销。
+    public bool CanToggleConfirmed => Confirmed || IsReadyToConfirm;
     // 状态色：已确认=青绿（计入合计），待确认=黄色警告
     public string StatusColor => Confirmed ? "#6AD4CE" : "#EDC389";
     public event Action? Changed;

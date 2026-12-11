@@ -53,13 +53,24 @@ public sealed partial class MainViewModel
         {
             var row = p as NoInvoiceRow ?? SelectedNoInvoice;
             if (row != null && NoInvoicePayments.Contains(row)) { row.Confirmed = !row.Confirmed; OnNoInvoiceChanged(); }
-        }, _ => !IsBusy && !IsCorrecting);
+        }, p =>
+        {
+            // 确认前置：非处理中/非纠正态；目标行存在；未确认行需日期/类别/金额三项齐全（已确认行始终可取消）
+            if (IsBusy || IsCorrecting) return false;
+            var row = p as NoInvoiceRow ?? SelectedNoInvoice;
+            return row is not null && NoInvoicePayments.Contains(row) && row.CanToggleConfirmed;
+        });
         RemoveNoInvoiceCommand = new(p =>
         {
             var row = p as NoInvoiceRow ?? SelectedNoInvoice;
             if (row != null) RemoveNoInvoice(row);
         }, _ => !IsBusy && !IsCorrecting);
-        SelectAllNoInvoiceCommand = new(_ => { foreach (var r in NoInvoicePayments) r.Confirmed = true; OnNoInvoiceChanged(); }, _ => !IsBusy && HasNoInvoice);
+        SelectAllNoInvoiceCommand = new(_ =>
+        {
+            // 仅确认三项齐全的行：未填齐的截图不能批量计入报销，保持待确认由员工补全后再确认
+            foreach (var r in NoInvoicePayments) if (r.IsReadyToConfirm) r.Confirmed = true;
+            OnNoInvoiceChanged();
+        }, _ => !IsBusy && HasNoInvoice);
         ClearNoInvoiceCommand = new(_ => { foreach (var r in NoInvoicePayments) r.Confirmed = false; OnNoInvoiceChanged(); }, _ => !IsBusy && HasNoInvoice);
         OpenNoInvoiceImageCommand = new(p =>
         {

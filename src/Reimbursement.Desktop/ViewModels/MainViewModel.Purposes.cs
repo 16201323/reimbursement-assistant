@@ -17,7 +17,19 @@ public sealed partial class MainViewModel
             if (!InvoicePurposes.IsValidUiPurpose(value) || value == _activePurpose) return;
             if (IsCorrecting) { BlockCorrectionSwitch(); return; }
             if (SelectedInvoice != null) _purposeSelections[_activePurpose] = SelectedInvoice.RowId;
+            // 预览属性 PreviewImage 由无票截图与发票 PDF 共用：切进/切出无票页签时必须先清空，
+            // 否则上一页签的截图会串台显示到替票/有票页签（InvoicePreview 直接渲染 PreviewImage）。
+            // 有票↔替票之间不清空，保留 PDF 预览缓存复用（见 PreviewPerformanceChecks 热切换断言）。
+            bool leavingNoInvoice = _activePurpose == InvoicePurposes.NoInvoice;
             _activePurpose = value;
+            if (leavingNoInvoice || value == InvoicePurposes.NoInvoice)
+            {
+                PreviewImage = null;
+                PreviewMessage = value == InvoicePurposes.NoInvoice
+                    ? (HasNoInvoice ? "选择截图以查看原件" : "暂无截图，导入后可预览")
+                    : "选择发票以查看原件";
+                Notify(nameof(PreviewImage));
+            }
             // 切到无票页签时：重置类别筛选为全部（避免有票页签的筛选串台滤光无票行），并恢复无票选中行
             if (value == InvoicePurposes.NoInvoice) { Category = "全部"; SelectedNoInvoice = NoInvoicePayments.FirstOrDefault(); }
             VisibleInvoices.Refresh();

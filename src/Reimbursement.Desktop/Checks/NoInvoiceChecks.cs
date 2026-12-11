@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Text;
+using System.Windows.Media.Imaging;
 using Reimbursement.Desktop.Models;
 using Reimbursement.Desktop.ViewModels;
 
@@ -163,6 +165,37 @@ internal static class NoInvoiceChecks
             vm.RemoveNoInvoiceCommand.Execute(null);     // 空选中删除
             Expect(vm.NoInvoiceTotalCount == 0 && vm.ConfirmedNoInvoiceCount == 0 && !vm.CanExport, "乱序后状态未收敛");
             Expect(vm.Category == "全部", "乱序切换后类别筛选未重置");
+        });
+
+        Check("确认前置：日期/类别/金额缺任一项即不可确认，齐全后方可确认", () =>
+        {
+            var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            var r = new NoInvoiceRow { Sha256 = Guid.NewGuid().ToString("N"), Origin = "t.png", Date = new DateTime(2026, 1, 1), Category = "交通票据", Amount = 0 };
+            vm.NoInvoicePayments.Add(r);
+            Expect(!r.IsReadyToConfirm, "金额为 0 应判定未就绪");
+            Expect(!vm.ConfirmNoInvoiceCommand.CanExecute(r), "金额为 0 的行不应允许确认");
+            vm.ConfirmNoInvoiceCommand.Execute(r);    // Execute 内部先过 CanExecute，未就绪不应确认
+            Expect(!r.Confirmed, "未就绪行被确认");
+            r.Amount = 12; Expect(r.IsReadyToConfirm && vm.ConfirmNoInvoiceCommand.CanExecute(r), "补齐金额后应可确认");
+            r.Date = DateTime.MinValue; Expect(!r.IsReadyToConfirm, "未填日期应判定未就绪");
+            r.Date = new DateTime(2026, 1, 2); Expect(r.IsReadyToConfirm, "填日期后应就绪");
+            r.Category = "   "; Expect(!r.IsReadyToConfirm, "类别空白应判定未就绪");
+            r.Category = "住宿费"; Expect(r.IsReadyToConfirm, "补类别后应就绪");
+        });
+
+        Check("切换页签（进/出无票）时清空右侧预览，避免无票截图串台到有票/替票", () =>
+        {
+            var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            var prop = typeof(MainViewModel).GetProperty("PreviewImage");
+            Expect(prop != null, "找不到 PreviewImage 属性");
+            // 用反射注入一张非空预览图，模拟在无票页签已选中截图的状态
+            prop!.SetValue(vm, new BitmapImage());
+            Expect(vm.PreviewImage != null, "前置：预览未成功置位");
+            vm.ActivePurpose = InvoicePurposes.Monthly;      // 切出无票 → 必须清空
+            Expect(vm.PreviewImage == null, "切到有票页签未清空预览");
+            prop.SetValue(vm, new BitmapImage());
+            vm.ActivePurpose = InvoicePurposes.NoInvoice;    // 切回无票，无真实截图时预览应收敛为空
+            Expect(vm.PreviewImage == null, "切回无票未收敛预览");
         });
 
         return (failures, output.ToString());
