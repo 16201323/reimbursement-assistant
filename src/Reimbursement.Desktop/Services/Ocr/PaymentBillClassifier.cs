@@ -35,6 +35,16 @@ internal static class PaymentBillClassifier
     /// </summary>
     private static readonly string[] ListSignals = ["交易列表", "账单列表", "账单明细"];
 
+    /// <summary>
+    /// 订单/列表页专属关键词：这些词只出现在「订单卡片 / 交易列表」页，绝不会出现在单笔付款详情页。
+    /// 打车订单：起点/终点/下单时间/查看发票/呼叫返程/再来一单/特惠快车；
+    /// 酒店/电商订单：再次预订/去评价/已成交/间·晚。
+    /// 守住策略 B 底线：命中这些词但同时含任一详情页字段标签（支付时间/交易单号等）→ 视为真实账单，不拦。
+    /// </summary>
+    private static readonly string[] OrderListSignals =
+        ["查看发票", "呼叫返程", "再来一单", "再次预订", "去评价", "起点", "终点", "下单时间",
+         "已完成", "已成交", "特惠快车", "专车", "1间", "1晚"];
+
     // 列表条目形态检测用正则：金额（与 Extractor 同口径，恰好两位小数）；
     // 日期兼容无年份的「M月D日」——交易列表行常省略年份（如「11月24日」）。
     private static readonly Regex AmountRx = new(@"[-−一¥]\s*(\d{1,6})\s*[.．·]\s*(\d{2})", RegexOptions.Compiled);
@@ -53,6 +63,21 @@ internal static class PaymentBillClassifier
             if (text.Contains(sig, StringComparison.Ordinal)) return false; // 有详情页标签 → 不是列表条目
         if (!AmountRx.IsMatch(text)) return false; // 没金额 → 不拦
         return DateCnRx.IsMatch(text) || DateShortRx.IsMatch(text); // 有金额+有日期+无详情标签+短 → 列表条目
+    }
+
+    /// <summary>
+    /// 判定是否为「订单卡片 / 交易列表」页（非单笔付款详情）：
+    /// ① 命中订单/列表专属关键词（打车起点终点、酒店再次预订等）；或
+    /// ② 一张图里出现 ≥2 笔金额——单笔付款详情只有一笔金额，多笔必是列表。
+    /// 守住策略 B 底线：只要含任一详情页字段标签就不拦（真实账单可能有「已优惠/实付」两笔金额，但必带支付时间等标签）。
+    /// </summary>
+    private static bool LooksLikeOrderOrList(string text)
+    {
+        foreach (var sig in DetailFieldSignals)
+            if (text.Contains(sig, StringComparison.Ordinal)) return false; // 有详情页标签 → 真实账单，不拦
+        foreach (var sig in OrderListSignals)
+            if (text.Contains(sig, StringComparison.Ordinal)) return true;
+        return AmountRx.Matches(text).Count >= 2; // ≥2 笔金额 → 交易列表
     }
 
     /// <summary>是否命中账单强信号（用于判断自动预填的可信度，不影响放行判定）。</summary>
@@ -82,6 +107,9 @@ internal static class PaymentBillClassifier
         // 形态判定：交易列表/流水条目（有金额有日期但无任何详情页字段标签）→ 拦截（黄色，异常弹框可见，可手动补导）
         if (LooksLikeListEntry(text))
             return (false, "疑似交易列表/账单流水条目（非单笔付款详情，请到单笔付款详情页截图）");
+        // 形态判定：订单卡片 / 多笔交易列表（含订单专属关键词，或一张图 ≥2 笔金额）→ 拦截（黄色）
+        if (LooksLikeOrderOrList(text))
+            return (false, "疑似订单/交易列表页（非单笔付款详情，请到单笔付款详情页截图）");
 
         // 其余一律降级放行：命中强信号则自动预填更可靠，未命中则预填可能为空，用户核对补全
         return (true, null);

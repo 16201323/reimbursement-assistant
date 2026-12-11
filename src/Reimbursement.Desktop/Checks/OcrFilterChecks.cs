@@ -29,6 +29,16 @@ internal static class OcrFilterChecks
         "美团美匝11月3日11：55美团美团11月3日11：51一30．69一75．30";
     private const string FxListImage61 =
         "一76．00全1000墾冢快老乡鸡11月24日13：38";
+    // 真实 OCR compact（探针抓取，禁止手编替换）：用户示例——打车订单列表、单张打车订单卡、单张酒店订单卡。
+    private const string FxOrderRideList =
+        "曹操特惠快车〉实时已完成¥10．77@点：中国移动通信集团安有限公司《六安分公司）内一单甴来一单角一单点：六站（进站囗}下单时间！2026．11．2311：4400发票365特惠快车〉实时起点：六安站．北落客平g2F．路边终点：中国动六妥分公司下单的间：2026．11．2311：190看发妥妥特选特惠快车〉亥时@点：磨店冢园。同德苑@门》西点：合南陈进站囗）下里时间！2026．11．2310℃7資看发票呼叫诉程呼叫返程呼瞓返程已完成¥12．3已完成¥23．75";
+    private const string FxOrderRideSingle =
+        "起点：莱朵LOFT酒店（周囗佳丽财富中心店）终点：周囗站下单时间：2026一11一1111：38更多查看发票风韵特选特惠快车〉实时再来一单已完成¥19．21呼叫返程";
+    private const string FxOrderHotelSingle =
+        "云际酒店（合肥高铁南站北广场店）优享影音大床房2026．11一12至2026一11．131间/1晚更名再次预订已成交¥123，36去评价";
+    // 真实 OCR compact（探针抓取）：用户示例——美团交易列表（一张图 3 笔金额，文本较长，旧「列表条目形态」因长度≥70 漏拦）。
+    private const string FxMultiAmountList =
+        "美团美团11月26日19：29美团美团11月26日18：35扫二维码付款一给*Aa一王浩鹏11月26日17：56一74．50一72．00一35．00";
     // 真实 OCR compact 文本（本机探针抓取，禁止手编替换）：微信转账详情页，时间字段是「转账时间」而非「支付时间」。
     private const string FxWechatTransfer20 =
         "17：46账单扫二维码付款一给当前状态收款方备注付款方留支付方式转账时间转账单号账单服务5G到湛丶公子一300．00支付成功二维码收款淮北到周囗顺风车费用农业银行储蓄卡（5371）2026年11月9日17：14：2610001073012026110901692742370640O对订单有疑惑@申请电子凭证收款方服务囤收款方名片发起群收款与查看往来交易";
@@ -130,6 +140,31 @@ internal static class OcrFilterChecks
             // 缺日期时宁可不拦（可能是 OCR 漏读日期的真实账单），交人工核对
             var r = PaymentBillClassifier.Classify("美团一12．30");
             Expect(r.Accepted, "缺日期的文本不应被列表条目规则拦截");
+        });
+
+        Check("订单/列表页：含订单专属关键词（打车起点终点/酒店再次预订等）→ 拦截（黄色）", () =>
+        {
+            foreach (var fx in new[] { FxOrderRideList, FxOrderRideSingle, FxOrderHotelSingle })
+            {
+                var r = PaymentBillClassifier.Classify(fx);
+                Expect(!r.Accepted, "订单页应被拦截却放行：" + fx[..Math.Min(30, fx.Length)]);
+                Expect(r.Reason == "疑似订单/交易列表页（非单笔付款详情，请到单笔付款详情页截图）", "原因不对：" + r.Reason);
+            }
+        });
+
+        Check("交易列表：一张图 ≥2 笔金额（多笔交易）→ 拦截，即便文本较长（旧列表条目规则因长度≥70 漏拦）", () =>
+        {
+            var r = PaymentBillClassifier.Classify(FxMultiAmountList);
+            Expect(!r.Accepted, "多笔金额列表应被拦截");
+            Expect(r.Reason == "疑似订单/交易列表页（非单笔付款详情，请到单笔付款详情页截图）", "原因不对：" + r.Reason);
+        });
+
+        Check("订单/列表规则不误伤：含详情页字段标签的真实账单（即便有 2 笔金额或订单词）→ 放行", () =>
+        {
+            // 真实账单可能有「已优惠/实付」两笔金额，但必带「支付时间」等详情标签 → 安全网放行
+            Expect(PaymentBillClassifier.Classify("支付时间一30．00一5．002026年1月1日").Accepted, "带支付时间的两笔金额不应被拦");
+            // 即便 OCR 误读出订单词，只要含详情标签也放行
+            Expect(PaymentBillClassifier.Classify("支付时间交易单号起点终点一12．30").Accepted, "带详情标签不应被订单词规则拦");
         });
 
         // ========== 2) PaymentInfoExtractor：字段提取（纯函数、离线） ==========
