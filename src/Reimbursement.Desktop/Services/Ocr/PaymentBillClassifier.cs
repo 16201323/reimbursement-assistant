@@ -4,15 +4,25 @@ namespace Reimbursement.Desktop.Services.Ocr;
 
 /// <summary>
 /// 无票导入的图片分类：采用「黑名单拦截 + 降级放行」策略。
-/// 仅命中明确非账单信号（发票/铁路客票、账单列表/交易记录）才拦截；
+/// 仅命中明确非账单信号（发票/铁路客票、账单列表标题、交易列表/流水条目形态）才拦截；
 /// 其余一律放行——命中账单强信号的自动预填日期/金额/类别，未命中的预填留空由用户核对，
 /// 避免账单格式层出不穷而把正常账单拦死导致员工无法报销。
+/// 被拦截项进入「读取与识别异常」弹框（黄色），员工可见、可手动补导，不会无声丢失。
 /// 纯函数，离线可单测；输入约定为 OCR 原始文本（内部会去空白后匹配）。
 /// </summary>
 internal static class PaymentBillClassifier
 {
     /// <summary>账单详情页强信号：命中则自动预填可信度高（不影响放行，仅作提取信心参考）。</summary>
     private static readonly string[] AcceptSignals = ["支付时间", "账单详情", "商户全称", "收款方全称", "转账时间", "交易时间"];
+
+    /// <summary>
+    /// 详情页字段标签：任一命中即视为「单笔付款详情页」，不触发列表条目拦截。
+    /// 故意放宽（含「收款方」「支付方式」等常见标签），最大限度避免把真实账单误判为列表条目——
+    /// 真实详情页几乎总带这些标签，而交易列表的单行条目（商户+日期+金额）不会带。
+    /// </summary>
+    private static readonly string[] DetailFieldSignals =
+        ["支付时间", "转账时间", "交易时间", "账单详情", "商户全称", "收款方全称", "收款方",
+         "收单机构", "交易单号", "商户单号", "转账单号", "支付方式", "当前状态", "付款方式", "商品说明", "付款方留言"];
 
     /// <summary>发票/铁路客票强信号：命中即拦截。</summary>
     private static readonly string[] InvoiceSignals =
@@ -24,6 +34,26 @@ internal static class PaymentBillClassifier
     /// 只保留详情页不会出现的纯列表标题词；无明确信号的列表条目降级放行由人工核对。
     /// </summary>
     private static readonly string[] ListSignals = ["交易列表", "账单列表", "账单明细"];
+
+    // 列表条目形态检测用正则：金额（与 Extractor 同口径，恰好两位小数）；
+    // 日期兼容无年份的「M月D日」——交易列表行常省略年份（如「11月24日」）。
+    private static readonly Regex AmountRx = new(@"[-−一¥]\s*(\d{1,6})\s*[.．·]\s*(\d{2})", RegexOptions.Compiled);
+    private static readonly Regex DateCnRx = new(@"(\d{4})年(\d{1,2})月(\d{1,2})日", RegexOptions.Compiled);
+    private static readonly Regex DateShortRx = new(@"(\d{1,2})月(\d{1,2})日", RegexOptions.Compiled);
+
+    /// <summary>
+    /// 判定是否为「交易列表/账单流水条目」形态：文本较短、有金额、有日期，但完全没有详情页字段标签。
+    /// 典型如美团/微信账单列表里裁出的单行（商户+日期+金额，无支付时间/收款方/支付方式等）。
+    /// 守住策略 B 底线：只要出现任一个详情页字段标签就不拦；缺日期/缺金额也不拦（降级放行人工核对）。
+    /// </summary>
+    private static bool LooksLikeListEntry(string text)
+    {
+        if (text.Length >= 70) return false; // 详情页内容多，列表条目通常很短
+        foreach (var sig in DetailFieldSignals)
+            if (text.Contains(sig, StringComparison.Ordinal)) return false; // 有详情页标签 → 不是列表条目
+        if (!AmountRx.IsMatch(text)) return false; // 没金额 → 不拦
+        return DateCnRx.IsMatch(text) || DateShortRx.IsMatch(text); // 有金额+有日期+无详情标签+短 → 列表条目
+    }
 
     /// <summary>是否命中账单强信号（用于判断自动预填的可信度，不影响放行判定）。</summary>
     public static bool HasStrongSignal(string? ocrText)
@@ -49,6 +79,9 @@ internal static class PaymentBillClassifier
         foreach (var lst in ListSignals)
             if (text.Contains(lst, StringComparison.Ordinal))
                 return (false, "疑似账单列表/交易记录（非单笔付款详情）");
+        // 形态判定：交易列表/流水条目（有金额有日期但无任何详情页字段标签）→ 拦截（黄色，异常弹框可见，可手动补导）
+        if (LooksLikeListEntry(text))
+            return (false, "疑似交易列表/账单流水条目（非单笔付款详情，请到单笔付款详情页截图）");
 
         // 其余一律降级放行：命中强信号则自动预填更可靠，未命中则预填可能为空，用户核对补全
         return (true, null);
