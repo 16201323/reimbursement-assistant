@@ -190,6 +190,29 @@ internal static class EngineChecks
                         var xNo = WorkbookPackage.Xml(pNo[sheetNo]);
                         int oleCount = xNo.Descendants(WorkbookPackage.M + "oleObject").Select(o => (string?)o.Attribute("shapeId") ?? o.Attribute(WorkbookPackage.R + "id")!.Value).Distinct().Count();
                         SelfTests.Assert(oleCount == 2, $"未开票：OLE 嵌入对象数=2（实际 {oleCount}）"); protoPassed++;
+                        // 回归：同一张截图被两条无票记录引用（同 Sha256 / 同图片路径）时，OLE 对象 Name 不得重名抛错。
+                        // 修复前 obj.Name="NOPAY_"+Sha256 对第二条同图记录会抛「不能设置 OLEObject 的 Name 属性」导致整个导出失败；
+                        // 修复后 Name 追加全局序号保证唯一，导出成功且每条记录各自嵌入一个对象。
+                        var dupList = new List<NoInvoicePayment> {
+                            new(nImg1, "DUP_A", "2025-07-15", "交通票据", 30m, true),
+                            new(nImg1, "DUP_A", "2025-07-15", "其他费用", 35m, true),  // 同图同 Sha256：触发重名
+                            new(nImg2, "DUP_B", "2025-07-16", "交通票据", 25m, true),
+                        };
+                        var targetDup = Path.Combine(request.WorkDirectory, "proto-dup-ole.xlsx");
+                        Office.Export(new OfficeJob("excel", protoTpl, targetDup, "2025-07", new() { monthlyA, sub100 }, new() { "25329116804002796156", "SUB100" }, assetsA, true, Patch: false, NoInvoices: dupList, ExportMode: "uninvoiced"));
+                        var pDup = WorkbookPackage.Read(targetDup);
+                        string? sheetDup = null; try { sheetDup = WorkbookPackage.SheetPart(pDup, "未开票"); } catch { }
+                        SelfTests.Assert(sheetDup is not null, "同图重复：导出成功且未开票 sheet 存在（未因 OLE 重名抛错）"); protoPassed++;
+                        if (sheetDup is not null)
+                        {
+                            var xDup = WorkbookPackage.Xml(pDup[sheetDup]);
+                            int dupOle = xDup.Descendants(WorkbookPackage.M + "oleObject").Select(o => (string?)o.Attribute("shapeId") ?? o.Attribute(WorkbookPackage.R + "id")!.Value).Distinct().Count();
+                            SelfTests.Assert(dupOle == 3, $"同图重复：OLE 嵌入对象数=3（实际 {dupOle}）——同图也应各自嵌入"); protoPassed++;
+                            // 回读：新命名 NOPAY_<Sha256>_<序号> 能正确剥离序号、按 Sha256 匹配恢复元数据（记录数/金额勾稽）
+                            var recDup = WorkerOperations.RecoverNoInvoicePayments(pDup, request.WorkDirectory);
+                            SelfTests.Assert(recDup != null && recDup.Count == 3, "同图重复：回读恢复 3 条记录（新命名兼容）"); protoPassed++;
+                            if (recDup != null) SelfTests.Assert(BusinessRules.MoneyEquals(recDup.Sum(n => n.Amount), 90m), "同图重复：回读金额合计=90"); protoPassed++;
+                        }
                         // Task 5 RED：历史回读恢复无票记录 + 勾稽 + OLE 图片提取补 Path + 旧版兼容
                         var recovered = WorkerOperations.RecoverNoInvoicePayments(pNo, request.WorkDirectory);
                         SelfTests.Assert(recovered != null, "回读：uninvoiced 文件恢复出无票记录"); protoPassed++;

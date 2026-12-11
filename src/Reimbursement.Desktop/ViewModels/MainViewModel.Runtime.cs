@@ -128,7 +128,7 @@ public sealed partial class MainViewModel
             if(row.IsHistorical&&status!="可报销")throw new InvalidDataException("历史附件校验失败："+reason);
         }
         VisibleInvoices.SortDescriptions.Clear();VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Date),System.ComponentModel.ListSortDirection.Ascending));VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Category),System.ComponentModel.ListSortDirection.Ascending));
-        // 重判无票记录的月份归属：改月/改公司后，跨月行自动取消确认、不计入合计与导出（与导入注入同口径）
+        // 重判无票记录的月份归属：改月/改公司后，跨月行自动取消纳入、不计入合计与导出（与导入注入同口径；确认态不受影响）
         foreach (var r in NoInvoicePayments) { r.TaskYear = Year; r.TaskMonth = Month; }
         VisibleInvoices.Refresh();Refresh();
     }
@@ -233,7 +233,7 @@ public sealed partial class MainViewModel
                         Note=decision.Note??"",
                         Confirmed=false
                     };
-                    // 注入当前任务年月，让行模型据此判定「月份不符」：跨月截图状态标红、不可确认、不计入合计与导出
+                    // 注入当前任务年月，让行模型据此判定「月份不符」：跨月截图状态标红、不可纳入、不计入合计与导出（确认仍可手工点）
                     row.TaskYear=Year;row.TaskMonth=Month;
                     NoInvoicePayments.Add(row);added++;
                     if(SelectedNoInvoice==null)SelectedNoInvoice=row;
@@ -314,7 +314,7 @@ public sealed partial class MainViewModel
         if(Invoices.Any(r=>r.OriginalPath!=null&&Path.GetFullPath(r.OriginalPath).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)) || IsAppend&&Path.GetFullPath(_historyFile).Equals(Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase))
         {ReportExportFailure(new InvalidOperationException("不能覆盖原始发票或历史报销单，请另存为新文件"),target);return;}
         var selected=Invoices.Where(r=>r.IsIncluded).Select(r=>r.Data??throw new InvalidDataException("所选发票数据缺失")).ToList();
-        // 仅已确认无票参与对冲与导出；未确认记录不计入（BuildNoInvoicePayments 已过滤 Confirmed）
+        // 仅已纳入无票参与对冲与导出；未纳入记录不计入（BuildNoInvoicePayments 已按 IsIncluded && IsMonthMatch 过滤）
         var noInvoices=BuildNoInvoicePayments();
         var exportWatch=System.Diagnostics.Stopwatch.StartNew();
         Begin("准备导出");string temp=Path.Combine(Path.GetDirectoryName(target)!,"."+Guid.NewGuid().ToString("N")+".xlsx");

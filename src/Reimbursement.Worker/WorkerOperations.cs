@@ -368,9 +368,12 @@ internal static partial class WorkerOperations
             if(id==null||!rels.TryGetValue(id,out var target))continue;
             var part=new Uri(new Uri("https://xlsx.local/"+sheet),target).AbsolutePath.TrimStart('/');
             if(!part.StartsWith("xl/embeddings/",StringComparison.Ordinal))continue;
-            // 按对象名匹配 Sha256：NOPAY_<Sha256>；找不到对应记录则跳过（不阻断）
+            // 按对象名匹配 Sha256：新格式 NOPAY_<Sha256>_<序号>，旧格式 NOPAY_<Sha256>。
+            // Sha256 为十六进制不含下划线，故取末段下划线之前的部分即 Sha256（旧格式无下划线则整段即 Sha256）；找不到对应记录则跳过（不阻断）
             var sha=shapeId!=null&&shapeNames.TryGetValue(shapeId,out var nm)&&nm.StartsWith("NOPAY_")?nm["NOPAY_".Length..]:null;
             if(sha==null)continue;
+            int us=sha.LastIndexOf('_');
+            if(us>0)sha=sha.Substring(0,us);
             int idx=result.FindIndex(x=>string.Equals(x.Sha256,sha,StringComparison.OrdinalIgnoreCase));
             if(idx<0)continue;
             var storageFile=Path.Combine(workDir,Guid.NewGuid()+".bin");File.WriteAllBytes(storageFile,p[part]);

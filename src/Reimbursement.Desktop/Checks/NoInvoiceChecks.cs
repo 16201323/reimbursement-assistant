@@ -27,43 +27,50 @@ internal static class NoInvoiceChecks
         }
         void Expect(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
         // 构造一条无票行（StoredPath 留空：预览会走 File.Exists 失败分支显示提示，不会崩溃）
+        // 辅助构造：confirmed 同时设置 Confirmed（确认态）与 IsIncluded（纳入态），
+        // 用于「已确认即已纳入」的存量场景；需专门验证解耦的用例会单独显式设置二者之一。
         static NoInvoiceRow Row(decimal amount, bool confirmed = false, string category = "交通票据", int day = 1)
-            => new() { Sha256 = Guid.NewGuid().ToString("N"), StoredPath = "", Origin = "test.png", Date = new DateTime(2026, 1, day), Category = category, Amount = amount, Confirmed = confirmed };
+            => new() { Sha256 = Guid.NewGuid().ToString("N"), StoredPath = "", Origin = "test.png", Date = new DateTime(2026, 1, day), Category = category, Amount = amount, Confirmed = confirmed, IsIncluded = confirmed };
 
         Check("无票空态：页签可见但列表为空且不可导出", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             Expect(vm.IsNoInvoice && vm.ShowNoInvoiceList && !vm.ShowInvoiceList, "页签可见性错误");
-            Expect(vm.IsNoInvoiceEmpty && vm.NoInvoiceTotalCount == 0 && vm.ConfirmedNoInvoiceCount == 0, "空态统计错误");
+            Expect(vm.IsNoInvoiceEmpty && vm.NoInvoiceTotalCount == 0 && vm.IncludedNoInvoiceCount == 0, "空态统计错误");
             Expect(!vm.HasNoInvoiceSelected && !vm.CanExport, "空态不应有选中或允许导出");
             Expect(vm.ImportButtonText == "导入截图" && vm.ListTitle == "无票报销", "页签字样错误");
             Expect(!vm.ShowCategoryFilter, "无票页签不应显示发票类别筛选");
         });
 
-        Check("未确认无票不计入合计、不进入导出集合、不可导出", () =>
+        Check("未纳入无票不计入合计、不进入导出集合、不可导出", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             vm.NoInvoicePayments.Add(Row(100)); vm.NoInvoicePayments.Add(Row(50));
-            Expect(vm.ConfirmedNoInvoiceAmount == 0 && vm.ConfirmedNoInvoiceCount == 0, "未确认被计入合计");
-            Expect(vm.BuildNoInvoicePayments().Count == 0, "未确认进入导出集合");
-            Expect(!vm.CanExport, "纯未确认无票允许导出");
-            Expect(vm.NoInvoiceAmount == 0, "未确认污染无票合计");
+            Expect(vm.IncludedNoInvoiceAmount == 0 && vm.IncludedNoInvoiceCount == 0, "未纳入被计入合计");
+            Expect(vm.BuildNoInvoicePayments().Count == 0, "未纳入进入导出集合");
+            Expect(!vm.CanExport, "纯未纳入无票允许导出");
+            Expect(vm.NoInvoiceAmount == 0, "未纳入污染无票合计");
         });
 
-        Check("确认/取消切换驱动合计与导出可用性", () =>
+        Check("纳入/取消纳入驱动合计与导出，且与确认态解耦", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             var r = Row(88.50m); vm.NoInvoicePayments.Add(r);
-            Expect(vm.NoInvoiceAmount == 0, "初始未确认应不计入");
+            Expect(vm.NoInvoiceAmount == 0, "初始未纳入应不计入");
+            // 点确认只改确认态，不改合计/导出（确认与纳入解耦的核心回归点）
             vm.ConfirmNoInvoiceCommand.Execute(r);
-            Expect(vm.ConfirmedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.NoInvoiceAmount, 88.50m), "确认后合计未更新");
-            Expect(vm.CanExport, "已确认无票应可导出");
-            vm.ConfirmNoInvoiceCommand.Execute(r);
-            Expect(vm.ConfirmedNoInvoiceCount == 0 && vm.NoInvoiceAmount == 0, "取消确认后合计未归零");
-            Expect(!vm.CanExport, "取消确认后不应可导出");
+            Expect(r.Confirmed && vm.NoInvoiceAmount == 0 && !vm.CanExport, "点确认不应改变合计或导出可用性");
+            // 勾选纳入后合计与导出才生效
+            r.IsIncluded = true;
+            Expect(vm.IncludedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.NoInvoiceAmount, 88.50m), "纳入后合计未更新");
+            Expect(vm.CanExport, "已纳入无票应可导出");
+            r.IsIncluded = false;
+            Expect(vm.IncludedNoInvoiceCount == 0 && vm.NoInvoiceAmount == 0, "取消纳入后合计未归零");
+            Expect(!vm.CanExport, "取消纳入后不应可导出");
+            Expect(r.Confirmed, "取消纳入不应影响确认态");
         });
 
-        Check("底部应发金额含无票：纯无票已确认时不为 ¥0.00，与总应付一致", () =>
+        Check("底部应发金额含无票：纯无票已纳入时不为 ¥0.00，与总应付一致", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             vm.NoInvoicePayments.Add(Row(88.50m, confirmed: true));
@@ -72,9 +79,9 @@ internal static class NoInvoiceChecks
             Expect(BusinessRules.MoneyEquals(vm.TotalPayableAmount, 100m), $"总应付应为 100，实际 {vm.TotalPayableAmount}");
             Expect(vm.PayableText == $"¥{100m:N2}", $"应发金额文案错误：{vm.PayableText}");
             Expect(vm.PayableCount == 2 && vm.PayableLabel == "应发金额 · 2 项", $"应发计数文案错误：{vm.PayableLabel}");
-            // 未确认不计入应发
+            // 未纳入不计入应发
             vm.NoInvoicePayments.Add(Row(999m, confirmed: false));
-            Expect(BusinessRules.MoneyEquals(vm.TotalPayableAmount, 100m), "未确认无票污染了应发金额");
+            Expect(BusinessRules.MoneyEquals(vm.TotalPayableAmount, 100m), "未纳入无票污染了应发金额");
         });
 
         Check("金额拒绝负数并归零，改回正数即时生效", () =>
@@ -101,14 +108,14 @@ internal static class NoInvoiceChecks
             Expect(!vm.CanExport, "删空后仍可导出");
         });
 
-        Check("全部确认/全部取消作用于无票集合", () =>
+        Check("全部纳入/全部取消纳入作用于无票集合", () =>
         {
             var vm = create(); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             vm.NoInvoicePayments.Add(Row(1)); vm.NoInvoicePayments.Add(Row(2)); vm.NoInvoicePayments.Add(Row(3, false));
             vm.SelectAllNoInvoiceCommand.Execute(null);
-            Expect(vm.ConfirmedNoInvoiceCount == 3, "全部确认未全选");
+            Expect(vm.IncludedNoInvoiceCount == 3, "全部纳入未全选");
             vm.ClearNoInvoiceCommand.Execute(null);
-            Expect(vm.ConfirmedNoInvoiceCount == 0, "全部取消未清空");
+            Expect(vm.IncludedNoInvoiceCount == 0, "全部取消纳入未清空");
         });
 
         Check("空态下所有无票命令不崩溃且不改状态", () =>
@@ -118,7 +125,7 @@ internal static class NoInvoiceChecks
             vm.RemoveNoInvoiceCommand.Execute(null);
             vm.SelectAllNoInvoiceCommand.Execute(null);
             vm.ClearNoInvoiceCommand.Execute(null);
-            Expect(vm.NoInvoiceTotalCount == 0 && vm.ConfirmedNoInvoiceCount == 0, "空态命令改变了状态");
+            Expect(vm.NoInvoiceTotalCount == 0 && vm.IncludedNoInvoiceCount == 0, "空态命令改变了状态");
         });
 
         Check("有票页签的类别筛选不串台滤光无票行", () =>
@@ -132,19 +139,19 @@ internal static class NoInvoiceChecks
             Expect(vm.VisibleNoInvoicePayments.Cast<object>().Count() == 2, "有票筛选滤光了无票行");
         });
 
-        Check("导出集合仅含已确认记录", () =>
+        Check("导出集合仅含已纳入记录", () =>
         {
             var vm = create();
             vm.NoInvoicePayments.Add(Row(10, true, "交通票据", 5));
             vm.NoInvoicePayments.Add(Row(20, false, "住宿费", 1));
             vm.NoInvoicePayments.Add(Row(30, true, "其他费用", 3));
             var built = vm.BuildNoInvoicePayments();
-            Expect(built.Count == 2, "未确认进入导出集合");
-            Expect(built.All(p => p.Confirmed), "导出集合含未确认记录");
+            Expect(built.Count == 2, "未纳入进入导出集合");
+            Expect(built.All(p => p.Confirmed), "导出集合含未纳入记录");
             Expect(BusinessRules.MoneyEquals(built.Sum(p => p.Amount), 40m), "导出金额合计错误");
         });
 
-        Check("页签反复切换不崩溃且保留无票确认状态", () =>
+        Check("页签反复切换不崩溃且保留无票纳入状态", () =>
         {
             var vm = create();
             vm.NoInvoicePayments.Add(Row(15, true));
@@ -154,7 +161,7 @@ internal static class NoInvoiceChecks
             vm.ActivePurpose = InvoicePurposes.Substitute;
             vm.ActivePurpose = InvoicePurposes.NoInvoice;
             Expect(vm.SelectedNoInvoice != null, "切回无票未恢复选中");
-            Expect(vm.ConfirmedNoInvoiceCount == 1, "切换页签丢失无票确认状态");
+            Expect(vm.IncludedNoInvoiceCount == 1, "切换页签丢失无票纳入状态");
         });
 
         Check("总应付恒等于有票加无票，底部汇总含无票与总应付段", () =>
@@ -181,7 +188,7 @@ internal static class NoInvoiceChecks
             vm.SelectAllNoInvoiceCommand.Execute(null);  // 空集合全选
             vm.ClearNoInvoiceCommand.Execute(null);      // 空集合取消
             vm.RemoveNoInvoiceCommand.Execute(null);     // 空选中删除
-            Expect(vm.NoInvoiceTotalCount == 0 && vm.ConfirmedNoInvoiceCount == 0 && !vm.CanExport, "乱序后状态未收敛");
+            Expect(vm.NoInvoiceTotalCount == 0 && vm.IncludedNoInvoiceCount == 0 && !vm.CanExport, "乱序后状态未收敛");
             Expect(vm.Category == "全部", "乱序切换后类别筛选未重置");
         });
 
@@ -291,7 +298,7 @@ internal static class NoInvoiceChecks
             finally { window.Close(); }
         });
 
-        Check("月份不符：跨月无票行标红、禁确认、不计合计、不进导出、全选跳过、改本月后恢复", () =>
+        Check("月份不符：跨月行标红、禁纳入（显示×）但可确认、不计合计/导出、全选跳过、改本月后恢复", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             // 任务锁定 2026 年 12 月：cross 是 11 月（跨月），match 是 12 月（匹配）
@@ -301,34 +308,43 @@ internal static class NoInvoiceChecks
             match.TaskYear = 2026; match.TaskMonth = 12;
             vm.NoInvoicePayments.Add(cross); vm.NoInvoicePayments.Add(match);
 
+            // 状态列：跨月行标红「月份不符」；本月行待确认
             Expect(cross.StatusText == "月份不符" && !cross.IsMonthMatch, "跨月行状态应为「月份不符」");
             Expect(cross.StatusColor == "#E07C7C", "跨月行状态色应为红色警示");
-            Expect(!cross.CanToggleConfirmed && !vm.ConfirmNoInvoiceCommand.CanExecute(cross), "跨月行不应允许确认");
-            Expect(match.StatusText == "待确认" && match.CanToggleConfirmed, "本月行应为待确认且可确认");
+            // 纳入资格：跨月行无资格（IsBlocked，网格显示×、勾选框禁用）；本月行有资格
+            Expect(!cross.IsEligible && cross.IsBlocked, "跨月行应无纳入资格（IsBlocked）");
+            Expect(match.IsEligible && !match.IsBlocked, "本月行应有纳入资格");
+            // 确认与月份解耦：跨月行三项齐全 → 仍可确认（确认只改标记，状态列仍优先显示月份不符）
+            Expect(cross.CanToggleConfirmed && vm.ConfirmNoInvoiceCommand.CanExecute(cross), "跨月行应仍可确认（确认与月份解耦）");
+            Expect(match.StatusText == "待确认", "本月行应为待确认");
 
-            // 不变量：跨月行即便强行置已确认也会被拒绝（Confirmed setter 防御），不计入合计与导出
-            cross.Confirmed = true;
-            Expect(!cross.Confirmed, "跨月行置确认应被拒绝");
-            match.Confirmed = true;
-            Expect(vm.ConfirmedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.ConfirmedNoInvoiceAmount, 45m),
-                $"合计只应计本月行，实际 count={vm.ConfirmedNoInvoiceCount} amount={vm.ConfirmedNoInvoiceAmount}");
+            // 不变量：跨月行置纳入被拒绝（IsIncluded setter 防御），但置确认成功——确认与纳入是两套逻辑
+            cross.IsIncluded = true; Expect(!cross.IsIncluded, "跨月行置纳入应被拒绝");
+            cross.Confirmed = true; Expect(cross.Confirmed, "跨月行置确认应成功（确认与纳入解耦）");
+            Expect(cross.StatusText == "月份不符", "已确认的跨月行状态列仍优先显示月份不符");
+            // 本月行纳入 → 合计只计本月行（跨月行即便已确认也不计入）
+            match.IsIncluded = true;
+            Expect(vm.IncludedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.IncludedNoInvoiceAmount, 45m),
+                $"合计只应计本月行，实际 count={vm.IncludedNoInvoiceCount} amount={vm.IncludedNoInvoiceAmount}");
             var built = vm.BuildNoInvoicePayments();
-            Expect(built.Count == 1 && built[0].Date == "2026-12-09", "导出集合只应包含本月已确认行");
+            Expect(built.Count == 1 && built[0].Date == "2026-12-09", "导出集合只应包含本月已纳入行");
 
-            // 全选跳过跨月行
-            cross.Confirmed = false; match.Confirmed = false;
+            // 全选只纳入有资格的行：跨月行跳过（确认态不动）
+            match.IsIncluded = false;
             vm.SelectAllNoInvoiceCommand.Execute(null);
-            Expect(!cross.Confirmed && match.Confirmed, "全选不应确认跨月行");
+            Expect(!cross.IsIncluded && match.IsIncluded, "全选不应纳入跨月行，应纳入本月行");
 
-            // 把跨月行日期改成本月 → 状态恢复待确认、可确认
+            // 把跨月行日期改成本月 → 恢复纳入资格；确认态保留（此前已确认，故状态显示「已确认」而非「待确认」，印证确认与纳入/月份解耦）
             cross.Date = new DateTime(2026, 12, 15);
-            Expect(cross.IsMonthMatch && cross.StatusText == "待确认" && cross.CanToggleConfirmed,
-                "跨月行改成本月后应恢复为待确认且可确认");
+            Expect(cross.IsMonthMatch && cross.IsEligible && cross.StatusText == "已确认" && cross.Confirmed,
+                "跨月行改成本月后应恢复纳入资格且确认态保留（状态为已确认）");
+            cross.IsIncluded = true;
+            Expect(vm.IncludedNoInvoiceCount == 2, "改成本月并纳入后应计入合计");
 
-            // 改任务月份导致本月行变跨月 → 自动取消确认（ReevaluateMonth 口径）
+            // 改任务月份导致本月行变跨月 → 自动取消纳入（ReevaluateMonth 口径），确认态保留不受影响
             match.TaskMonth = 11;
-            Expect(!match.IsMonthMatch && !match.Confirmed && match.StatusText == "月份不符",
-                "改月后原本月行应变月份不符并自动取消确认");
+            Expect(!match.IsMonthMatch && !match.IsIncluded && match.StatusText == "月份不符",
+                "改月后原本月行应变月份不符并自动取消纳入");
         });
 
         return (failures, output.ToString());

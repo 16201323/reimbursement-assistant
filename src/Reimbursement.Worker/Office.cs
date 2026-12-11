@@ -265,6 +265,7 @@ internal static class Office
         // OLE 嵌入无票图片：先清旧对象，再从 G 列（7）起按日期行排列，同日多笔横向错开；缺失图片跳过不阻断
         dynamic priorNo=sNo.OLEObjects();
         for(int i=(int)priorNo.Count;i>=1;i--)priorNo.Item(i).Delete();
+        int embedSeq=0; // 全局嵌入序号：保证 OLE 对象 Name 唯一，避免同图重复导入（同 Sha256）或空哈希时重名抛「不能设置 OLEObject 的 Name 属性」
         foreach(var g in confirmed.GroupBy(n=>n.Date).OrderBy(g=>g.Key,StringComparer.Ordinal))
         {
             var date=DateTime.ParseExact(g.Key,"yyyy-MM-dd",CultureInfo.InvariantCulture);int row=date.Day+1;int slot=0;
@@ -274,7 +275,10 @@ internal static class Office
                 dynamic cell=sNo.Cells[row,7+slot];
                 dynamic objs=sNo.OLEObjects();
                 dynamic obj=objs.Add(Type.Missing,pay.Path,false,true,Type.Missing,Type.Missing,"NOPAY "+pay.Sha256,(double)cell.Left,(double)cell.Top,85d,52d);
-                obj.Name="NOPAY_"+pay.Sha256;obj.Placement=2;
+                // Name 必须唯一：保留 NOPAY_<Sha256> 前缀供回读匹配，末尾追加全局序号消除重名
+                // （回读端按末段下划线剥离序号，见 WorkerOperations.RecoverNoInvoicePayments）
+                string oleKey=string.IsNullOrEmpty(pay.Sha256)?"IMG":pay.Sha256;
+                obj.Name="NOPAY_"+oleKey+"_"+embedSeq++;obj.Placement=2;
                 snapshots.Add(new{pay.Sha256,row,col=7+slot});
                 slot++;
             }
