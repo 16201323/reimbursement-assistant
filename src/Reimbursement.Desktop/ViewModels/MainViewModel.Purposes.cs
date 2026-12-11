@@ -54,7 +54,7 @@ public sealed partial class MainViewModel
     public string ImportButtonText => IsNoInvoice ? "导入截图" : IsSubstitute ? "导入替票" : "导入发票";
     // 列表标题栏页签显示名：与主界面 MainWindow.xaml 三个 Tab Header 保持一致（有票报销 / 替票 / 无票报销）
     public string ListTitle => IsNoInvoice ? "无票报销" : IsSubstitute ? "替票" : "有票报销";
-    public string CorrectionHint => IsSubstitute ? "公司替票仅识别失败时允许人工纠正；正常住宿替票不可修改。" : "异常票可纠正字段；正常住宿票可确认入住日期。历史票不可修改。";
+    public string CorrectionHint => IsSubstitute ? "替票仅识别失败时允许人工纠正；正常住宿替票不可修改。" : "异常票可纠正字段；正常住宿票可确认入住日期。历史票不可修改。";
     public decimal MonthlyAmount => Invoices.Where(r => r.IsIncluded && r.Purpose == InvoicePurposes.Monthly).Sum(r => r.Amount);
     public decimal SubstituteAmount => Invoices.Where(r => r.IsIncluded && r.Purpose == InvoicePurposes.Substitute).Sum(r => r.Amount);
     public decimal NoInvoiceAmount => _noInvoiceAmount;

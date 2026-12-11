@@ -255,7 +255,8 @@ internal static partial class WorkerOperations
             if(position.Column<7 || position.Column>=noteCol)throw new InvalidDataException("历史附件不在附件单元格内");
             string purpose = position.Row>=2 && position.Row<=days+1 ? InvoicePurposes.Monthly
                 : position.Row==totalRow+1 && cells.GetValueOrDefault("E"+(totalRow+1))=="新开票" ? InvoicePurposes.Substitute
-                : throw new InvalidDataException("历史附件不在月度报销或公司替票行");
+                // 异常消息页签名与主界面一致：有票报销 / 替票
+                : throw new InvalidDataException("历史附件不在有票报销或替票行");
             var parsed = corrections.TryGetValue(hash, out var audit) ? RecognitionCorrections.Replay(input, audit) : Invoices.Parse(input);
             if(purpose==InvoicePurposes.Monthly && DateTime.Parse(parsed.Date).Day+1!=position.Row)throw new InvalidDataException("历史附件日期与所在行不一致");
             invoices.Add(parsed with {Purpose=purpose});

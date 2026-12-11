@@ -145,7 +145,8 @@ public sealed partial class MainViewModel
     {
         var owner=Invoices.FirstOrDefault(r=>r.RowId==first);
         return owner==null?"首张已移除。请移除该票的全部相关项后重新导入；重复票不会自动转正。"
-            : $"同一PDF或同票仅首张具有可选资格；首张位于{(owner.Purpose==InvoicePurposes.Monthly?"月度报销":"公司替票")}。请定位首张核对或纠正，副本不可报销。";
+            // 页签显示名与主界面一致：有票报销 / 替票
+            : $"同一PDF或同票仅首张具有可选资格；首张位于{(owner.Purpose==InvoicePurposes.Monthly?"有票报销":"替票")}。请定位首张核对或纠正，副本不可报销。";
     }
     public async Task ImportAsync(string[] paths)
     {
