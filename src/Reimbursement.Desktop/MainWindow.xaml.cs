@@ -12,7 +12,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool? _compact;
     private GridLength _lastListWidth = new(1.8, GridUnitType.Star), _lastPreviewWidth = new(1, GridUnitType.Star);
-    private Views.UpdateWindow? _updateWindow;
     private bool _allowClose;
     private bool _correctionSwitchDialogOpen;
     private DispatcherOperation? _pendingIssuesDialog;
@@ -52,7 +51,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Model.PropertyChanged += MainModel_PropertyChanged;
 
         _timer.Tick += (_, _) => Model.Tick();
-        Closed += (_, _) => { _timer.Stop(); Model.Stop(); _updateWindow?.Close(); Model.PropertyChanged -= MainModel_PropertyChanged; };
+        Closed += (_, _) => { _timer.Stop(); Model.Stop(); Model.PropertyChanged -= MainModel_PropertyChanged; };
         Closing += async (_,e) =>
         {
             if(_allowClose||Model.IsDemo)return;
@@ -65,7 +64,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         Width = Math.Min(1440, SystemParameters.WorkArea.Width - 40);
         Height = Math.Min(900, SystemParameters.WorkArea.Height - 40);
-        Model.Update.Check("发现新版", false); _timer.Start(); Adapt();
+        _timer.Start(); Adapt();
         Dispatcher.BeginInvoke(new Action(FitNoInvoicePreview));   // 首次布局完成后尝试适合窗口（无票空态会被内部守卫跳过）
     }
     // 关闭子弹窗或通用对话框后，把主窗口从最小化恢复并置前激活，修复“关弹窗主窗口最小化”。
@@ -79,7 +78,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private async void Home_Click(object sender,RoutedEventArgs e)
     {
         if(!ConfirmLeave("返回启动页"))return;
-        _errorsWindow?.Close();_updateWindow?.Close();Model.NewTask();
+        _errorsWindow?.Close();Model.NewTask();
         Hide();
         Services.ApplicationNavigation.ShowStartup();
     }
@@ -125,12 +124,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     private void Wide_Click(object sender, RoutedEventArgs e) { WindowState = WindowState.Normal; Width = Math.Min(1440, SystemParameters.WorkArea.Width - 40); Height = Math.Min(900, SystemParameters.WorkArea.Height - 40); }
     private void Narrow_Click(object sender, RoutedEventArgs e) { WindowState = WindowState.Normal; Width = 1000; Height = Math.Min(820, SystemParameters.WorkArea.Height - 40); }
-    private void Update_Click(object sender, RoutedEventArgs e)
-    {
-        if (_updateWindow is { IsVisible: true }) { _updateWindow.Activate(); return; }
-        _updateWindow = new(Model); Views.AppDialog.Own(this, _updateWindow); _updateWindow.Show();
-    }
-    private void BeginUpdate_Click(object sender, RoutedEventArgs e) { Model.Update.BeginDownload(); Update_Click(sender, e); }
     private async void ImportRequested(string? kind)
     {
         if(Model.IsBusy)return;
