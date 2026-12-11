@@ -183,9 +183,9 @@ internal static class E2eRealDataChecks
             if (histNi != null)
             {
                 decimal niAmt = histNi.Amount;
-                histNi.IsIncluded = false;
+                histNi.IsIncluded = false;   // 取消勾选（确认态保留，仅取消本次纳入）
                 Check(Eq(vm2.IncludedNoInvoiceAmount, ni1Amount + ni2New - niAmt), "误操作·取消历史无票选择后无票合计相应减少");
-                histNi.IsIncluded = true;
+                histNi.IsIncluded = true;    // 恢复勾选（确认态仍在，直接补勾即可）
                 Check(Eq(vm2.IncludedNoInvoiceAmount, ni1Amount + ni2New), "恢复后无票合计还原");
             }
 

@@ -52,22 +52,28 @@ internal static class NoInvoiceChecks
             Expect(vm.NoInvoiceAmount == 0, "未纳入污染无票合计");
         });
 
-        Check("纳入/取消纳入驱动合计与导出，且与确认态解耦", () =>
+        Check("确认联动勾选：本月确认后计入合计与导出，取消确认归零，手动取消勾选同步取消确认", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
-            var r = Row(88.50m); vm.NoInvoicePayments.Add(r);
-            Expect(vm.NoInvoiceAmount == 0, "初始未纳入应不计入");
-            // 点确认只改确认态，不改合计/导出（确认与纳入解耦的核心回归点）
+            var r = Row(88.50m); vm.NoInvoicePayments.Add(r);   // 默认任务月未启用（0）→ 视为本月匹配
+            Expect(vm.NoInvoiceAmount == 0, "初始未确认未纳入应不计入");
+            // 点确认 → 联动勾选 → 合计与导出生效（新模型：确认即纳入本月就绪行）
             vm.ConfirmNoInvoiceCommand.Execute(r);
-            Expect(r.Confirmed && vm.NoInvoiceAmount == 0 && !vm.CanExport, "点确认不应改变合计或导出可用性");
-            // 勾选纳入后合计与导出才生效
-            r.IsIncluded = true;
-            Expect(vm.IncludedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.NoInvoiceAmount, 88.50m), "纳入后合计未更新");
-            Expect(vm.CanExport, "已纳入无票应可导出");
+            Expect(r.Confirmed && r.IsIncluded, "点确认应联动勾选");
+            Expect(vm.IncludedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.NoInvoiceAmount, 88.50m), "确认后合计未更新");
+            Expect(vm.CanExport, "已确认无票应可导出");
+            // 点取消确认 → 联动取消勾选 → 合计归零、不可导出
+            vm.ConfirmNoInvoiceCommand.Execute(r);
+            Expect(!r.Confirmed && !r.IsIncluded, "取消确认应联动取消勾选");
+            Expect(vm.IncludedNoInvoiceCount == 0 && vm.NoInvoiceAmount == 0 && !vm.CanExport, "取消确认后合计未归零");
+            // 重新确认后，手动取消勾选 → 仅取消本次纳入，确认态与「可报销」状态保留（与发票侧「可报销」≠「已选」同语义）
+            r.Confirmed = true;
+            Expect(r.IsIncluded && r.StatusText == "可报销", "重新确认应联动勾选并显示可报销");
             r.IsIncluded = false;
-            Expect(vm.IncludedNoInvoiceCount == 0 && vm.NoInvoiceAmount == 0, "取消纳入后合计未归零");
-            Expect(!vm.CanExport, "取消纳入后不应可导出");
-            Expect(r.Confirmed, "取消纳入不应影响确认态");
+            Expect(!r.IsIncluded && r.Confirmed && r.StatusText == "可报销", "手动取消勾选只取消纳入，不取消确认（可报销状态保留）");
+            // 点取消确认 → 才回到未确认态并联动取消勾选
+            r.Confirmed = false;
+            Expect(!r.Confirmed && !r.IsIncluded && r.StatusText == "待确认", "取消确认应联动取消勾选并回到待确认");
         });
 
         Check("底部应发金额含无票：纯无票已纳入时不为 ¥0.00，与总应付一致", () =>
@@ -298,7 +304,7 @@ internal static class NoInvoiceChecks
             finally { window.Close(); }
         });
 
-        Check("月份不符：跨月行标红、禁纳入（显示×）但可确认、不计合计/导出、全选跳过、改本月后恢复", () =>
+        Check("月份不符：跨月行标黄、禁纳入（显示×）但可确认；改本月并确认后变可报销并联动勾选", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             // 任务锁定 2026 年 12 月：cross 是 11 月（跨月），match 是 12 月（匹配）
@@ -308,43 +314,46 @@ internal static class NoInvoiceChecks
             match.TaskYear = 2026; match.TaskMonth = 12;
             vm.NoInvoicePayments.Add(cross); vm.NoInvoicePayments.Add(match);
 
-            // 状态列：跨月行标红「月份不符」；本月行待确认
+            // 状态列：跨月行标黄「月份不符」；本月未确认行「待确认」
             Expect(cross.StatusText == "月份不符" && !cross.IsMonthMatch, "跨月行状态应为「月份不符」");
-            Expect(cross.StatusColor == "#E07C7C", "跨月行状态色应为红色警示");
-            // 纳入资格：跨月行无资格（IsBlocked，网格显示×、勾选框禁用）；本月行有资格
+            Expect(cross.StatusColor == "#E8A93C", "跨月行状态色应为琥珀黄警告");
+            Expect(match.StatusText == "待确认", "本月未确认行应为「待确认」");
+            // 纳入资格：跨月行、本月未确认行均无资格（IsBlocked，网格显示×、勾选框禁用）——需先确认且本月
             Expect(!cross.IsEligible && cross.IsBlocked, "跨月行应无纳入资格（IsBlocked）");
-            Expect(match.IsEligible && !match.IsBlocked, "本月行应有纳入资格");
-            // 确认与月份解耦：跨月行三项齐全 → 仍可确认（确认只改标记，状态列仍优先显示月份不符）
-            Expect(cross.CanToggleConfirmed && vm.ConfirmNoInvoiceCommand.CanExecute(cross), "跨月行应仍可确认（确认与月份解耦）");
-            Expect(match.StatusText == "待确认", "本月行应为待确认");
+            Expect(!match.IsEligible && match.IsBlocked, "本月未确认行应无纳入资格（需先确认）");
+            // 确认按钮始终可用（三项齐全即可，跨月也可确认）
+            Expect(cross.CanToggleConfirmed && vm.ConfirmNoInvoiceCommand.CanExecute(cross), "跨月行应仍可确认");
+            Expect(match.CanToggleConfirmed && vm.ConfirmNoInvoiceCommand.CanExecute(match), "本月行应可确认");
 
-            // 不变量：跨月行置纳入被拒绝（IsIncluded setter 防御），但置确认成功——确认与纳入是两套逻辑
+            // 跨月行置纳入被拒绝；置确认成功但不勾选（非本月，仍显示月份不符）
             cross.IsIncluded = true; Expect(!cross.IsIncluded, "跨月行置纳入应被拒绝");
-            cross.Confirmed = true; Expect(cross.Confirmed, "跨月行置确认应成功（确认与纳入解耦）");
-            Expect(cross.StatusText == "月份不符", "已确认的跨月行状态列仍优先显示月份不符");
-            // 本月行纳入 → 合计只计本月行（跨月行即便已确认也不计入）
-            match.IsIncluded = true;
+            cross.Confirmed = true; Expect(cross.Confirmed && !cross.IsIncluded, "跨月行确认应成功但不勾选");
+            Expect(cross.StatusText == "月份不符", "已确认的跨月行状态列仍显示「月份不符」（非本月不可报销）");
+
+            // 本月行确认 → 联动勾选 → 状态变「可报销」→ 计入合计/导出（跨月行即便已确认也不计入）
+            match.Confirmed = true;
+            Expect(match.IsIncluded && match.StatusText == "可报销", "本月确认后应联动勾选并显示「可报销」");
             Expect(vm.IncludedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.IncludedNoInvoiceAmount, 45m),
-                $"合计只应计本月行，实际 count={vm.IncludedNoInvoiceCount} amount={vm.IncludedNoInvoiceAmount}");
+                $"合计只应计本月确认行，实际 count={vm.IncludedNoInvoiceCount} amount={vm.IncludedNoInvoiceAmount}");
             var built = vm.BuildNoInvoicePayments();
-            Expect(built.Count == 1 && built[0].Date == "2026-12-09", "导出集合只应包含本月已纳入行");
+            Expect(built.Count == 1 && built[0].Date == "2026-12-09", "导出集合只应包含本月已确认行");
 
-            // 全选只纳入有资格的行：跨月行跳过（确认态不动）
-            match.IsIncluded = false;
+            // 全部选择：只确认本月就绪行（match 已确认则不动；cross 跨月跳过，其确认态保留）
+            match.Confirmed = false;   // 先取消 match 的确认（联动取消勾选）
+            Expect(!match.IsIncluded, "取消确认应联动取消勾选");
             vm.SelectAllNoInvoiceCommand.Execute(null);
-            Expect(!cross.IsIncluded && match.IsIncluded, "全选不应纳入跨月行，应纳入本月行");
+            Expect(!cross.IsIncluded && match.IsIncluded && match.Confirmed, "全选应确认并勾选本月行，跳过跨月行");
 
-            // 把跨月行日期改成本月 → 恢复纳入资格；确认态保留（此前已确认，故状态显示「已确认」而非「待确认」，印证确认与纳入/月份解耦）
+            // 把跨月行日期改成本月 → 已确认 → 自动变「可报销」并联动勾选（无需手动再勾）
             cross.Date = new DateTime(2026, 12, 15);
-            Expect(cross.IsMonthMatch && cross.IsEligible && cross.StatusText == "已确认" && cross.Confirmed,
-                "跨月行改成本月后应恢复纳入资格且确认态保留（状态为已确认）");
-            cross.IsIncluded = true;
-            Expect(vm.IncludedNoInvoiceCount == 2, "改成本月并纳入后应计入合计");
+            Expect(cross.IsMonthMatch && cross.IsEligible && cross.StatusText == "可报销" && cross.IsIncluded,
+                "跨月行改成本月且已确认 → 应变「可报销」并联动勾选");
+            Expect(vm.IncludedNoInvoiceCount == 2, "改本月后两行均应计入合计");
 
-            // 改任务月份导致本月行变跨月 → 自动取消纳入（ReevaluateMonth 口径），确认态保留不受影响
+            // 改任务月份导致本月行变跨月 → 自动取消纳入，状态变「月份不符」，确认态保留不受影响
             match.TaskMonth = 11;
-            Expect(!match.IsMonthMatch && !match.IsIncluded && match.StatusText == "月份不符",
-                "改月后原本月行应变月份不符并自动取消纳入");
+            Expect(!match.IsMonthMatch && !match.IsIncluded && match.StatusText == "月份不符" && match.Confirmed,
+                "改月后原本月行应变月份不符并自动取消纳入，确认态保留");
         });
 
         return (failures, output.ToString());
