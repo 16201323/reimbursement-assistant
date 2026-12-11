@@ -163,10 +163,13 @@ internal static partial class WorkerOperations
         var p = WorkbookPackage.Read(xlsx);
         // 替票分类基线：总计行及以上=正常有票，以下=替票；无总计行时全部按正常有票处理（不标替票）
         var totalRow = FinanceTotalRow.Find(p);
-        var sheet = WorkbookPackage.SheetPart(p, "已开票");
-        var xml = WorkbookPackage.Xml(p[sheet]);
-        var rels = WorkbookPackage.Xml(p[WorkbookPackage.RelPart(sheet)]).Root!.Elements()
-            .ToDictionary(e => e.Attribute("Id")!.Value, e => e.Attribute("Target")!.Value);
+        // 已开票页可能不存在（真正纯无票单）或为空表（无 rels 部件）：invSheet/rels/xml 置空，使下方提取循环自然跳过，不崩不抛
+        var invSheet = WorkbookPackage.TrySheetPart(p, "已开票");
+        var invRelPart = invSheet is not null ? WorkbookPackage.RelPart(invSheet) : null;
+        var rels = invRelPart is not null && p.ContainsKey(invRelPart)
+            ? WorkbookPackage.Xml(p[invRelPart]).Root!.Elements().ToDictionary(e => e.Attribute("Id")!.Value, e => e.Attribute("Target")!.Value)
+            : new Dictionary<string, string>();
+        var xml = invSheet is not null ? WorkbookPackage.Xml(p[invSheet]) : new System.Xml.Linq.XDocument();
         var ns = WorkbookPackage.M;
         var items = new List<(byte[] Bytes, int Row, int Col)>();
         int index = 0;
@@ -177,16 +180,17 @@ internal static partial class WorkerOperations
         {
             Program.Progress("提取内嵌 PDF", index++);
             var id = obj.Attribute(WorkbookPackage.R + "id")?.Value ?? throw new InvalidDataException("附件不是可提取的嵌入原件");
-            var part = new Uri(new Uri("https://xlsx.local/" + sheet), rels[id]).AbsolutePath.TrimStart('/');
+            if (!rels.TryGetValue(id, out var target)) continue;
+            var part = new Uri(new Uri("https://xlsx.local/" + invSheet!), target).AbsolutePath.TrimStart('/');
             if (!part.StartsWith("xl/embeddings/", StringComparison.Ordinal)) throw new InvalidDataException("不支持外部附件");
             var storageFile = Path.Combine(r.WorkDirectory, Guid.NewGuid() + ".bin");
             File.WriteAllBytes(storageFile, p[part]);
             var bytes = ReadOlePdf(storageFile);                 // 复用：从 Ole10Native 包提取 PDF 字节
-            var pos = InvoiceLayout.Anchor(p, sheet, obj);       // 复用：定位附件在表格中的行列
+            var pos = InvoiceLayout.Anchor(p, invSheet!, obj);    // 定位附件在表格中的行列
             items.Add((bytes, pos.Row, pos.Column));
             try { File.Delete(storageFile); } catch { }          // 临时 .bin 用完即清，避免工作目录残留
         }
-        if (items.Count == 0) throw new InvalidDataException("该报销单没有可提取的 PDF 原件");
+        // 无 PDF 不立即报错：可能是纯无票单，下方截图提取仍可能产出明细；两者皆空才在末尾报错
         // 排序：行升序 → 同行列升序，与报销单表格阅读顺序一致（上→下、左→右）
         var ordered = items.OrderBy(x => x.Row).ThenBy(x => x.Col).ToList();
         var files = new List<DiscoveredFile>();
@@ -200,7 +204,39 @@ internal static partial class WorkerOperations
             var kind = totalRow is int tr && ordered[i].Row > tr ? FinanceFileKinds.Substitute : FinanceFileKinds.Invoice;
             files.Add(new DiscoveredFile(path, Path.GetFileName(xlsx), [$"R{ordered[i].Row}C{ordered[i].Col}"], Invoices.Hash(ordered[i].Bytes), FinancePdfNames.Read(path), Kind: kind));
         }
-        return new WorkerResult(Files: files, Target: $"提取 {files.Count} 张 PDF");
+        // ---- 未开票 sheet：提取内嵌截图（Kind=Shot，Sha256 供 Task3 防篡改校验）。无未开票页/无截图时跳过，单张失败不阻断 ----
+        var noSheet = WorkbookPackage.TrySheetPart(p, "未开票");
+        if (noSheet is not null)
+        {
+            var noRelPart = WorkbookPackage.RelPart(noSheet);
+            if (p.ContainsKey(noRelPart))
+            {
+                var noXml = WorkbookPackage.Xml(p[noSheet]);
+                var noRels = WorkbookPackage.Xml(p[noRelPart]).Root!.Elements().ToDictionary(e => e.Attribute("Id")!.Value, e => e.Attribute("Target")!.Value);
+                int shotSeq = 0;
+                foreach (var obj in noXml.Descendants(ns + "oleObject")
+                    .GroupBy(o => (string?)o.Attribute("shapeId") ?? o.Attribute(WorkbookPackage.R + "id")!.Value)
+                    .Select(g => g.OrderByDescending(o => o.Element(ns + "objectPr") != null).First()))
+                {
+                    var sid = obj.Attribute(WorkbookPackage.R + "id")?.Value;
+                    if (sid is null || !noRels.TryGetValue(sid, out var sTarget)) continue;
+                    var sPart = new Uri(new Uri("https://xlsx.local/" + noSheet), sTarget).AbsolutePath.TrimStart('/');
+                    if (!sPart.StartsWith("xl/embeddings/", StringComparison.Ordinal) || !p.ContainsKey(sPart)) continue;
+                    var sStorage = Path.Combine(r.WorkDirectory, Guid.NewGuid() + ".bin");
+                    File.WriteAllBytes(sStorage, p[sPart]);
+                    (byte[]? Image, string Ext) sRes;
+                    try { sRes = ReadOleImage(sStorage); }
+                    finally { try { File.Delete(sStorage); } catch { } }
+                    if (sRes.Image is null) continue;                 // 非图片附件跳过
+                    var sPos = InvoiceLayout.Anchor(p, noSheet, obj);
+                    var sPath = Path.Combine(extractDirectory, $"extract_shot_{++shotSeq:0000}.{sRes.Ext}");
+                    File.WriteAllBytes(sPath, sRes.Image);
+                    files.Add(new DiscoveredFile(sPath, Path.GetFileName(xlsx), [$"R{sPos.Row}C{sPos.Column}"], Invoices.Hash(sRes.Image), Kind: FinanceFileKinds.Shot));
+                }
+            }
+        }
+        if (files.Count == 0) throw new InvalidDataException("该报销单没有可提取的 PDF 或截图");
+        return new WorkerResult(Files: files, Target: $"提取 {files.Count} 项明细");
     }
 
     // ===== finance-recognize：批量识别 PDF =====

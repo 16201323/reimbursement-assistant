@@ -147,10 +147,12 @@ internal static class EngineChecks
                 string nImg2 = Path.Combine(protoPreview, "3305AFBFC9A81A30305FBA58C454B1303DCA2A4D5F7B56879AC624989374435F.png");
                 if (File.Exists(nImg1) && File.Exists(nImg2))
                 {
+                    // Sha256 用真实图片字节算（Invoices.Hash）：导出端如实序列化此值入 CW_NOPAY，
+                    // 提取端再算一次应完全一致——这是截图防篡改的基线（Task 3 不一致时标截图异常）
                     var noList = new List<NoInvoicePayment> {
                         // 带 Note：模拟截图识别出的「付款方留言/备注」，用于校验导出时写入可见「备注」列
-                        new(nImg1, "NIMG1", "2025-07-12", "交通票据", 60m, true, Note:"淮北到周口顺风车费用"),
-                        new(nImg2, "NIMG2", "2025-07-13", "其他费用", 40m, true, Note:"购买打印纸"),
+                        new(nImg1, Invoices.Hash(File.ReadAllBytes(nImg1)), "2025-07-12", "交通票据", 60m, true, Note:"淮北到周口顺风车费用"),
+                        new(nImg2, Invoices.Hash(File.ReadAllBytes(nImg2)), "2025-07-13", "其他费用", 40m, true, Note:"购买打印纸"),
                     };
                     var sub100 = subOver with { Sha256 = "HASH_B3", Number = "SUB100", Amount = 100m };
                     var targetNo = Path.Combine(request.WorkDirectory, "proto-uninvoiced.xlsx");
@@ -296,6 +298,18 @@ internal static class EngineChecks
                                 var cInvOnly = WorkbookPackage.Cells(pNoOnly, sheetInvOnly);
                                 SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cInvOnly, "F" + tr), 0m), "纯无票导出：已开票页总计为 0（无发票）"); protoPassed++;
                             }
+                        }
+                        // Task 2：finance-extract 提取未开票 sheet 内嵌截图（纯无票端到端；已开票页为空表不应崩）
+                        if (File.Exists(noOnlyTarget))
+                        {
+                            var extShot = WorkerOperations.Run(new WorkerRequest("finance-extract", request.WorkDirectory, File: noOnlyTarget));
+                            var shots = extShot.Files?.Where(f => f.Kind == FinanceFileKinds.Shot).ToList() ?? new();
+                            SelfTests.Assert(shots.Count == 2, "finance-extract：纯无票单提取截图数=2（实际=" + shots.Count + "）"); protoPassed++;
+                            SelfTests.Assert(shots.All(s => !string.IsNullOrEmpty(s.Sha256)), "finance-extract：截图均带 Sha256"); protoPassed++;
+                            // 截图 hash 须与 CW_NOPAY JSON 记录一致（防篡改基线，Task 3 不一致时标截图异常）
+                            var shotMeta = WorkbookPackage.ReadNoInvoiceMeta(WorkbookPackage.Read(noOnlyTarget));
+                            var metaShas = shotMeta?.Select(m => m.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new();
+                            SelfTests.Assert(metaShas.Count == 2 && shots.All(s => metaShas.Contains(s.Sha256)), "finance-extract：截图 Sha256 与 CW_NOPAY 记录一致"); protoPassed++;
                         }
                     }
                 }
