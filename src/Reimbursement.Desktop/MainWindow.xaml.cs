@@ -16,6 +16,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private bool _allowClose;
     private bool _correctionSwitchDialogOpen;
     private DispatcherOperation? _pendingIssuesDialog;
+    // 无票预览交互（滚轮缩放/左键拖动平移/适合窗口）状态字段，逻辑与有票预览 InvoicePreview 对齐
+    private Point? _noInvPanStart;
+    private double _noInvPanH, _noInvPanV;
+    private bool _noInvFitMode = true, _noInvFitPending, _noInvApplyingFit;
     public MainWindow()
     {
         InitializeComponent(); DataContext = Model;
@@ -44,9 +48,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Model.ExportCompleted += (path,elapsed)=>{ new Views.ExportCompletedWindow(path,elapsed){Owner=this}.ShowDialog(); ReactivateOwner(); };
         Model.ExportFailed += message => Views.AppDialog.Show(this,message,"报销单导出失败",MessageBoxButton.OK,MessageBoxImage.Error);
         Model.IssuesChanged += () => { if(!IsVisible)return;_pendingIssuesDialog?.Abort();_pendingIssuesDialog=Dispatcher.BeginInvoke(new Action(()=>{_pendingIssuesDialog=null;Errors_Click(this,new RoutedEventArgs());})); };
+        // 无票预览：换图时自动适合窗口；用户手动缩放后退出适合模式
+        Model.PropertyChanged += MainModel_PropertyChanged;
 
         _timer.Tick += (_, _) => Model.Tick();
-        Closed += (_, _) => { _timer.Stop(); Model.Stop(); _updateWindow?.Close(); };
+        Closed += (_, _) => { _timer.Stop(); Model.Stop(); _updateWindow?.Close(); Model.PropertyChanged -= MainModel_PropertyChanged; };
         Closing += async (_,e) =>
         {
             if(_allowClose||Model.IsDemo)return;
@@ -60,6 +66,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Width = Math.Min(1440, SystemParameters.WorkArea.Width - 40);
         Height = Math.Min(900, SystemParameters.WorkArea.Height - 40);
         Model.Update.Check("发现新版", false); _timer.Start(); Adapt();
+        Dispatcher.BeginInvoke(new Action(FitNoInvoicePreview));   // 首次布局完成后尝试适合窗口（无票空态会被内部守卫跳过）
     }
     // 关闭子弹窗或通用对话框后，把主窗口从最小化恢复并置前激活，修复“关弹窗主窗口最小化”。
     private void ReactivateOwner(){ if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal; Activate(); }
@@ -127,7 +134,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private async void ImportRequested(string? kind)
     {
         if(Model.IsBusy)return;
-        var paths=Services.NativeImportDialog.Select(this,kind=="folder");
+        var paths=Services.NativeImportDialog.Select(this,kind=="folder",images:Model.IsNoInvoice);
         if(paths.Length>0)await Model.ImportAsync(paths);
     }
     private void Files_DragOver(object sender,DragEventArgs e){e.Effects=!Model.IsBusy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;}
@@ -203,5 +210,53 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (e.Key is Key.Add or Key.OemPlus) { Model.Zoom += .1; e.Handled = true; }
             if (e.Key is Key.Subtract or Key.OemMinus) { Model.Zoom -= .1; e.Handled = true; }
         }
+    }
+
+    // —— 无票截图预览交互：与有票预览 InvoicePreview 一致（滚轮缩放、左键拖动平移、适合窗口）——
+    private void MainModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        // 用户手动改 Zoom（滚轮/＋－按钮）→ 退出适合模式；PreviewImage 变化（换图）→ 重新适合
+        if (e.PropertyName == nameof(MainViewModel.Zoom) && !_noInvApplyingFit) _noInvFitMode = false;
+        if (e.PropertyName == nameof(MainViewModel.PreviewImage))
+        { _noInvFitMode = true; Dispatcher.BeginInvoke(new Action(FitNoInvoicePreview)); }
+    }
+    private void NoInvoicePreview_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Model.HasNoInvoiceSelected) { _noInvFitMode = false; Model.Zoom += e.Delta > 0 ? .08 : -.08; e.Handled = true; }
+    }
+    private void NoInvoicePreview_PanStart(object sender, MouseButtonEventArgs e)
+    {
+        if (Model.HasNoInvoiceSelected != true) return;
+        _noInvPanStart = e.GetPosition(NoInvoicePreviewScroll);
+        _noInvPanH = NoInvoicePreviewScroll.HorizontalOffset; _noInvPanV = NoInvoicePreviewScroll.VerticalOffset;
+        NoInvoicePreviewScroll.CaptureMouse(); NoInvoicePreviewScroll.Cursor = Cursors.Hand;
+    }
+    private void NoInvoicePreview_PanMove(object sender, MouseEventArgs e)
+    {
+        if (_noInvPanStart is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+        var p = e.GetPosition(NoInvoicePreviewScroll);
+        NoInvoicePreviewScroll.ScrollToHorizontalOffset(_noInvPanH - (p.X - start.X));
+        NoInvoicePreviewScroll.ScrollToVerticalOffset(_noInvPanV - (p.Y - start.Y));
+    }
+    private void NoInvoicePreview_PanEnd(object sender, MouseButtonEventArgs e)
+    { _noInvPanStart = null; NoInvoicePreviewScroll.ReleaseMouseCapture(); NoInvoicePreviewScroll.Cursor = Cursors.Arrow; }
+    private void NoInvoicePreview_ViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_noInvFitMode || _noInvFitPending) return;
+        _noInvFitPending = true;
+        Dispatcher.BeginInvoke(new Action(() => { _noInvFitPending = false; FitNoInvoicePreview(); }));
+    }
+    private void NoInvoicePreview_FitClick(object sender, RoutedEventArgs e)
+    { _noInvFitMode = true; FitNoInvoicePreview(); NoInvoicePreviewScroll.ScrollToHome(); }
+    private void FitNoInvoicePreview()
+    {
+        // 守卫：仅无票页签有选中行时操作；视口过小（未布局/折叠态）跳过，避免负缩放或除零
+        if (!Model.HasNoInvoiceSelected || NoInvoicePreviewScroll.ViewportWidth <= 50 || NoInvoicePreviewScroll.ViewportHeight <= 50) return;
+        var bitmap = Model.PreviewImage as System.Windows.Media.Imaging.BitmapSource;
+        _noInvApplyingFit = true;
+        Model.Zoom = Math.Min(
+            (NoInvoicePreviewScroll.ViewportWidth - 34) / (bitmap?.Width ?? 640),
+            (NoInvoicePreviewScroll.ViewportHeight - 34) / (bitmap?.Height ?? 400));
+        _noInvApplyingFit = false;
     }
 }

@@ -33,7 +33,7 @@ public sealed partial class MainViewModel
     private CancellationTokenSource? _operation, _previewOperation;
     private bool _shuttingDown;
     // 测试缝：无票截图导入前的 OCR 过滤器。生产用真实 WinRT 实现；单测可注入假过滤器驱动排除分支。
-    internal Func<IReadOnlyList<string>, CancellationToken, Task<InvoiceImageFilter.FilterResult>>? NoInvoiceFilterOverride { get; set; }
+    internal Func<IReadOnlyList<string>, CancellationToken, Task<NoInvoiceImageGate.GateResult>>? NoInvoiceFilterOverride { get; set; }
     public event Action<string?>? ImportRequested;
     public event Action<string,TimeSpan>? ExportCompleted;
     public event Action? ExportStarted;
@@ -179,33 +179,38 @@ public sealed partial class MainViewModel
             var discovered=found.Files??[];
             foreach(var error in found.Errors??[])Issues.Add(error with{Message=UserMessage.FromText(error.Message)});
             if(discovered.Count==0){Notice="未发现可导入的图片（支持 PNG/JPG/JPEG，可来自文件夹或 ZIP/RAR）。";End("未发现截图");return;}
-            // 无票页签拒收发票/铁路客票截图：discover 返回后、复制前批量 OCR 预筛。
-            // 命中强信号词的图不复制、不入列表，记入 Issues（弹窗可见名单）防误判丢图。
-            // OCR 引擎不可用或整体异常时降级：不拦截，照常导入，仅提示。
+            // 无票页签白名单：只有微信/支付宝付款账单详情截图才放行。discover 返回后、复制前批量 OCR：
+            //   - 非账单（发票/客票/列表条目等）→ 不复制不入列表，记入 Issues 弹窗可见名单防误判丢图；
+            //   - 账单 → 复用本次 OCR 提取日期/金额/类别预填进行，用户仍可修改并点「确认」。
+            // OCR 引擎不可用或整体异常时降级：不拦截，照常导入（预填留空），并提示。
             var imagePaths=discovered.Select(f=>f.Path).Where(p=>!string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            InvoiceImageFilter.FilterResult filter;
+            NoInvoiceImageGate.GateResult gate;
             try
             {
                 RuntimeStatus="识别截图内容";IsIndeterminate=true;Refresh();
-                var filterFn=NoInvoiceFilterOverride??InvoiceImageFilter.Shared.FilterAsync;
-                filter=await filterFn(imagePaths,_operation.Token);
+                var filterFn=NoInvoiceFilterOverride??NoInvoiceImageGate.Shared.FilterAsync;
+                gate=await filterFn(imagePaths,_operation.Token);
             }
             catch(OperationCanceledException){throw;}
             catch(Exception ex)
             {
-                LocalFiles.Log("无票截图过滤失败",ex);
-                filter=new InvoiceImageFilter.FilterResult(new HashSet<string>(StringComparer.OrdinalIgnoreCase),false,null);
+                LocalFiles.Log("无票截图识别失败",ex);
+                gate=new NoInvoiceImageGate.GateResult(new Dictionary<string, NoInvoiceImageGate.ImageDecision>(StringComparer.OrdinalIgnoreCase),false,
+                    "截图自动识别失败，已改为正常导入（请手动核对金额与日期）。");
             }
             var dir=Path.Combine(_taskDirectory,"NoInvoice");Directory.CreateDirectory(dir);
-            int added=0,skipped=0;
+            int added=0,skipped=0,rejected=0;
             foreach(var file in discovered)
             {
                 _operation.Token.ThrowIfCancellationRequested();
-                // 拒收发票/铁路客票截图：OCR 命中 → 不复制不入列表，记入 Issues 弹窗可见名单防误判丢图
-                if(filter.Excluded.Contains(file.Path))
+                // 白名单闸门：未放行的图不复制不入列表，记入 Issues 可见名单
+                gate.Decisions.TryGetValue(file.Path,out var decision);
+                if(decision is null || !decision.Accepted)
                 {
+                    rejected++;
                     var origin=string.IsNullOrEmpty(file.Origin)?Path.GetFileName(file.Path):file.Origin;
-                    Issues.Add(new ImportProblem(origin,"疑似发票/铁路客票截图，已自动从无票导入排除（请到「有票」页签导入，或核对后重新选择）。",file.Path));
+                    var reason=decision?.Reason??"无法识别截图内容";
+                    Issues.Add(new ImportProblem(origin,$"{reason}，已自动从无票导入排除（仅微信/支付宝付款账单截图可导入）。",file.Path));
                     continue;
                 }
                 try
@@ -215,41 +220,43 @@ public sealed partial class MainViewModel
                     var dest=Path.Combine(dir,file.Sha256+ext);
                     if(!File.Exists(dest))File.Copy(file.Path,dest,true);
                     if(NoInvoicePayments.Any(r=>string.Equals(r.Sha256,file.Sha256,StringComparison.OrdinalIgnoreCase))){skipped++;continue;}
+                    // 预填 OCR 提取的日期/金额/类别：提取失败则留空（日期未填写、金额 0、类别不选），用户手填
                     var row=new NoInvoiceRow
                     {
                         Sha256=file.Sha256,StoredPath=dest,Origin=file.Origin,
-                        Date=File.Exists(file.Path)?File.GetLastWriteTime(file.Path):DateTime.Today,
-                        Category="交通票据",Amount=0m,Confirmed=false
+                        Date=decision.Date??DateTime.MinValue,
+                        Category=decision.Category??"",
+                        Amount=decision.Amount??0m,Confirmed=false
                     };
                     NoInvoicePayments.Add(row);added++;
                     if(SelectedNoInvoice==null)SelectedNoInvoice=row;
                 }
                 catch(Exception ex){Issues.Add(new(file.Origin,"截图读取失败："+UserMessage.From(ex),file.Path));LocalFiles.Log("无票截图导入失败",ex);}
             }
-            // 提示文案：有排除 → 列可见名单；OCR 降级 → 说明未拦截；否则原提示。
+            // 提示文案：有拒绝 → 列可见名单；OCR 降级 → 说明未识别；否则原提示。
             string notice;
-            if(filter.Excluded.Count>0)
+            if(rejected>0)
             {
-                var excludedNames=discovered.Where(f=>filter.Excluded.Contains(f.Path))
+                var rejectedNames=discovered.Where(f=>{gate.Decisions.TryGetValue(f.Path,out var d);return d is null||!d.Accepted;})
                     .Select(f=>string.IsNullOrEmpty(f.Origin)?Path.GetFileName(f.Path):f.Origin)
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                var list=string.Join("、",excludedNames);
+                var list=string.Join("、",rejectedNames);
                 notice=skipped>0
-                    ? $"已导入 {added} 张，跳过 {skipped} 张重复；自动排除 {filter.Excluded.Count} 张疑似发票/客票截图（{list}），详见「异常」列表。请核对金额并点「确认」后才会计入合计与导出。"
-                    : $"已导入 {added} 张；自动排除 {filter.Excluded.Count} 张疑似发票/客票截图（{list}），详见「异常」列表。请核对金额并点「确认」后才会计入合计与导出。";
+                    ? $"已导入 {added} 张，跳过 {skipped} 张重复；自动排除 {rejected} 张非付款账单截图（{list}），详见「异常」列表。已自动识别的金额/日期请到右侧核对，点「确认」后才会计入合计与导出。"
+                    : $"已导入 {added} 张；自动排除 {rejected} 张非付款账单截图（{list}），详见「异常」列表。已自动识别的金额/日期请到右侧核对，点「确认」后才会计入合计与导出。";
             }
-            else if(!filter.EngineAvailable)
+            else if(!gate.EngineAvailable)
             {
-                var degrade=filter.Notice??"OCR 不可用，未自动排除发票截图，已全部导入。";
+                var degrade=gate.Notice??"OCR 不可用，未自动识别，已全部导入。";
                 notice=skipped>0
-                    ? $"已导入 {added} 张，跳过 {skipped} 张重复；{degrade}请核对金额并点「确认」。"
-                    : $"已导入 {added} 张；{degrade}请核对金额并点「确认」。";
+                    ? $"已导入 {added} 张，跳过 {skipped} 张重复；{degrade}请手动核对金额与日期并点「确认」。"
+                    : $"已导入 {added} 张；{degrade}请手动核对金额与日期并点「确认」。";
             }
             else
             {
                 notice=skipped>0
-                    ? $"已导入 {added} 张截图，跳过 {skipped} 张重复；请核对金额并点「确认」后才会计入合计与导出。"
-                    : $"已导入 {added} 张截图；请核对金额并点「确认」后才会计入合计与导出。";
+                    ? $"已导入 {added} 张截图，跳过 {skipped} 张重复；已自动识别金额/日期，请到右侧核对并点「确认」后才会计入合计与导出。"
+                    : $"已导入 {added} 张截图；已自动识别金额/日期，请到右侧核对并点「确认」后才会计入合计与导出。";
             }
             Notice=notice;
             End("截图导入完成");

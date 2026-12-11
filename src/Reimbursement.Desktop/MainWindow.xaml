@@ -28,6 +28,16 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <!-- 无票「确认/取消确认」按钮共用外观：未确认=青绿实心；已确认=灰色描边幽灵。
+       列表行内（DataContext=行）与右侧编辑表单（DataContext=VM→SelectedNoInvoice）的绑定路径不同，
+       故各自内联一个 DataTrigger 切换已确认态，本基类只放共用的未确认外观。 -->
+  <Style x:Key="NoInvoiceConfirmButtonBase" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+   <Setter Property="Background" Value="#0F7C80"/>
+   <Setter Property="Foreground" Value="White"/>
+   <Setter Property="BorderBrush" Value="#3EB4B3"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
  </Window.Resources>
  <Window.InputBindings>
   <KeyBinding Key="O" Modifiers="Control" Command="{Binding ImportCommand}"/>
@@ -110,10 +120,12 @@
         <DataGridTextColumn Header="日期" Binding="{Binding DateText}" Width="110"/>
         <DataGridTextColumn Header="类别" Binding="{Binding Category}" Width="100"/>
         <DataGridTextColumn Header="金额" Binding="{Binding AmountText}" Width="110"/>
-        <DataGridTemplateColumn Header="状态" Width="96"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border BorderBrush="{Binding StatusColor}" BorderThickness="1.2" CornerRadius="3" Padding="4,2" HorizontalAlignment="Left"><TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="状态" Width="96"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border BorderBrush="{Binding StatusColor}" BorderThickness="1.2" CornerRadius="3" Padding="4,2" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
         <DataGridTextColumn Header="备注" Binding="{Binding Note}" Width="*"/>
         <DataGridTemplateColumn Header="操作" Width="110"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0">
-         <ui:Button Content="{Binding ConfirmButtonText}" ToolTip="切换确认状态；确认后才会计入合计与导出" AutomationProperties.Name="切换无票确认" Command="{Binding DataContext.ConfirmNoInvoiceCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" Padding="6,3"/>
+         <ui:Button Content="{Binding ConfirmButtonText}" ToolTip="切换确认状态；确认后才会计入合计与导出" AutomationProperties.Name="切换无票确认" Command="{Binding DataContext.ConfirmNoInvoiceCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" Padding="6,3">
+          <ui:Button.Style><Style TargetType="ui:Button" BasedOn="{StaticResource NoInvoiceConfirmButtonBase}"><Style.Triggers><DataTrigger Binding="{Binding Confirmed}" Value="True"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource SecondaryBrush}"/><Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/></DataTrigger></Style.Triggers></Style></ui:Button.Style>
+         </ui:Button>
          <ui:Button Icon="{ui:SymbolIcon Delete24}" Style="{StaticResource IconButton}" Foreground="#B42318" ToolTip="移除该截图（原截图文件保留）" AutomationProperties.Name="移除无票截图" Command="{Binding DataContext.RemoveNoInvoiceCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}"/>
         </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
        </DataGrid.Columns>
@@ -131,34 +143,37 @@
      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <!-- 截图预览区：原图按 Zoom 缩放，可滚动平移；PreviewMessage 居中叠加在空态/加载失败时 -->
      <Grid Grid.Row="0" Background="#1B2733">
-      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+      <!-- 无票截图预览：复用有票预览交互——滚轮缩放、左键拖动平移、适合窗口；仅无票页签选中行时生效 -->
+      <ScrollViewer x:Name="NoInvoicePreviewScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" MouseWheel="NoInvoicePreview_MouseWheel" MouseLeftButtonDown="NoInvoicePreview_PanStart" MouseMove="NoInvoicePreview_PanMove" MouseLeftButtonUp="NoInvoicePreview_PanEnd" SizeChanged="NoInvoicePreview_ViewportSizeChanged">
        <Image Source="{Binding PreviewImage}" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8" RenderOptions.BitmapScalingMode="HighQuality">
         <Image.LayoutTransform><ScaleTransform ScaleX="{Binding Zoom}" ScaleY="{Binding Zoom}"/></Image.LayoutTransform>
        </Image>
       </ScrollViewer>
       <TextBlock Text="{Binding PreviewMessage}" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource Caption}" IsHitTestVisible="False"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8">
-       <ui:Button Content="－" Command="{Binding ZoomOutCommand}" Padding="10,2" ToolTip="缩小截图"/><ui:Button Content="＋" Command="{Binding ZoomInCommand}" Padding="10,2" ToolTip="放大截图" Margin="4,0,0,0"/><TextBlock Text="{Binding ZoomText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+       <ui:Button Content="适合窗口" Click="NoInvoicePreview_FitClick" Padding="8,2" ToolTip="将截图缩放到适合预览区"/><ui:Button Content="－" Command="{Binding ZoomOutCommand}" Padding="10,2" ToolTip="缩小截图" Margin="4,0,0,0"/><ui:Button Content="＋" Command="{Binding ZoomInCommand}" Padding="10,2" ToolTip="放大截图" Margin="4,0,0,0"/><TextBlock Text="{Binding ZoomText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0"/>
       </StackPanel>
      </Grid>
      <!-- 编辑表单：仅选中行时可用（HasNoInvoiceSelected 为 false 时整组禁用，防御空态乱输入） -->
      <Border Grid.Row="1" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Background="#202E3B" Padding="14,10">
       <StackPanel IsEnabled="{Binding HasNoInvoiceSelected}">
+       <!-- 行1：付款日期 + 费用类别 -->
        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <TextBlock Text="付款日期" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/><DatePicker Grid.Column="1" SelectedDate="{Binding SelectedNoInvoice.Date, Mode=TwoWay}" Margin="0,0,12,0" AutomationProperties.AutomationId="NoInvoiceDate"/>
         <TextBlock Grid.Column="2" Text="费用类别" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/><ComboBox Grid.Column="3" ItemsSource="{Binding NoInvoiceCategories}" SelectedItem="{Binding SelectedNoInvoice.Category, Mode=TwoWay}" AutomationProperties.AutomationId="NoInvoiceCategory"/>
        </Grid>
-       <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <TextBlock Text="金额（元）" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox Grid.Column="1" Text="{Binding SelectedNoInvoice.Amount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="NoInvoiceAmount"/>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
-         <ui:Button Content="{Binding SelectedNoInvoice.ConfirmButtonText}" Command="{Binding ConfirmNoInvoiceCommand}" Padding="10,4" Margin="0,0,6,0" AutomationProperties.AutomationId="NoInvoiceConfirm"/>
-         <ui:Button Content="删除" Command="{Binding RemoveNoInvoiceCommand}" Foreground="#B42318" Padding="10,4" AutomationProperties.AutomationId="NoInvoiceRemove"/>
-        </StackPanel>
+       <!-- 行2：金额 与 备注 同一行并排（用户要求） -->
+       <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="140"/><ColumnDefinition Width="16"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <TextBlock Text="金额（元）" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox Grid.Column="1" Text="{Binding SelectedNoInvoice.Amount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" AutomationProperties.AutomationId="NoInvoiceAmount"/>
+        <TextBlock Grid.Column="3" Text="备注" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox Grid.Column="4" Text="{Binding SelectedNoInvoice.Note, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" AutomationProperties.AutomationId="NoInvoiceNote"/>
        </Grid>
-       <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <TextBlock Text="备注" Style="{StaticResource Caption}" VerticalAlignment="Top" Margin="0,4,6,0"/><TextBox Grid.Column="1" Text="{Binding SelectedNoInvoice.Note, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="60" AutomationProperties.AutomationId="NoInvoiceNote"/>
-       </Grid>
-       <TextBlock Text="勾选「确认」或点确认按钮后，该笔才会计入合计并参与导出；未确认不计入。原截图文件始终保留。" Style="{StaticResource Caption}" Margin="0,8,0,0" Foreground="{StaticResource SecondaryBrush}"/>
+       <!-- 行3：确认 + 删除 按钮（右对齐）；确认按钮按已确认态切换外观 -->
+       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+        <ui:Button Content="{Binding SelectedNoInvoice.ConfirmButtonText}" Command="{Binding ConfirmNoInvoiceCommand}" Margin="0,0,6,0" AutomationProperties.AutomationId="NoInvoiceConfirm">
+         <ui:Button.Style><Style TargetType="ui:Button" BasedOn="{StaticResource NoInvoiceConfirmButtonBase}"><Style.Triggers><DataTrigger Binding="{Binding SelectedNoInvoice.Confirmed}" Value="True"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource SecondaryBrush}"/><Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/></DataTrigger></Style.Triggers></Style></ui:Button.Style>
+        </ui:Button>
+        <ui:Button Content="删除" Command="{Binding RemoveNoInvoiceCommand}" Foreground="#B42318" Padding="10,4" AutomationProperties.AutomationId="NoInvoiceRemove"/>
+       </StackPanel>
       </StackPanel>
      </Border>
     </Grid>
