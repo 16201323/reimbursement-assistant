@@ -49,7 +49,18 @@ public static class ProblemSeverityRules
     }
 }
 public record FinanceInvoiceMetadata(string Number, string Seller, decimal? Amount);
-public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null);
+// 财务发现文件的形态分类（DiscoveredFile.Kind 取值）：
+//   Invoice    = 已开票 sheet 总计行及以上的正常发票 PDF；
+//   Substitute = 已开票 sheet 总计行以下的替票 PDF；
+//   Shot       = 未开票 sheet 嵌入的无票付款截图；
+//   空串       = 未分类（如 scan 阶段仅发现报销单、尚未提取明细）。
+public static class FinanceFileKinds
+{
+    public const string Invoice = "invoice";
+    public const string Substitute = "substitute";
+    public const string Shot = "shot";
+}
+public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null, string Kind = "", bool HasInvoiced = false, bool HasNoInvoice = false);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
     string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null, InvoiceDraft? Draft = null,
     List<NoInvoicePayment>? NoInvoicePayments = null);

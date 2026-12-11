@@ -12,20 +12,21 @@ using SharpCompress.Readers;
 internal static partial class WorkerOperations
 {
     // ===== 宽松合法性判定 =====
-    // 合法报销单 = OOXML xlsx 可打开 + 含"已开票"工作表 + 能找到内嵌 OLE 附件。
+    // 合法报销单 = OOXML xlsx 可打开 + 含「已开票」或「未开票」任一工作表。
+    // 不再强制要求已开票 sheet 含内嵌 OLE 附件：兼容纯无票单（无已开票页）、空表、
+    // 以及附件提取失败后重导入的场景。附件有无由后续 finance-extract 按需处理，不在 scan 阶段阻断。
     // 不校验日期连续性、金额勾稽、重复等（与 ReadHistory 严格模式区分）。
-    // 分层给出失败原因，避免把“文件被占用 / 缺工作表 / 无附件”笼统吞成一句误导提示。
-    private static bool IsValidReimbursement(string path, out string reason)
+    // 分层给出失败原因，避免把“文件被占用 / 缺工作表”笼统吞成一句误导提示。
+    private static bool IsValidReimbursement(string path, out string reason, out bool hasInvoiced, out bool hasNoInvoice)
     {
+        hasInvoiced = false; hasNoInvoice = false;
         Dictionary<string, byte[]> p;
         try { p = WorkbookPackage.Read(path); }                       // 非 OOXML / 损坏 / 占用未在拷贝阶段解决
-        catch (Exception ex) { reason = "不是合法报销单：文件无法打开（需为 .xlsx 且含已开票表）——" + ex.Message; return false; }
-        string sheet;
-        try { sheet = WorkbookPackage.SheetPart(p, "已开票"); }        // 无“已开票”工作表
-        catch { reason = "不是合法报销单：缺少“已开票”工作表"; return false; }
-        var xml = WorkbookPackage.Xml(p[sheet]);
-        if (!xml.Descendants(WorkbookPackage.M + "oleObject").Any())
-        { reason = "不是合法报销单：“已开票”表中无内嵌附件"; return false; }
+        catch (Exception ex) { reason = "不是合法报销单：文件无法打开（需为 .xlsx）——" + ex.Message; return false; }
+        hasInvoiced = WorkbookPackage.TrySheetPart(p, "已开票") is not null;
+        hasNoInvoice = WorkbookPackage.TrySheetPart(p, "未开票") is not null;
+        if (!hasInvoiced && !hasNoInvoice)
+        { reason = "不是合法报销单：缺少「已开票」或「未开票」工作表"; return false; }
         reason = ""; return true;
     }
 
@@ -111,14 +112,15 @@ internal static partial class WorkerOperations
                     var dest = UniquePath(r.WorkDirectory, Path.GetFileName(entry.Path));
                     if (!TryCopyResilient(entry.Path, dest, out var copyReason))
                     { errors.Add(new ImportProblem(entry.Origin, copyReason, entry.Path, ProblemSeverity.Error)); continue; }
-                    if (!IsValidReimbursement(dest, out var reason))
+                    if (!IsValidReimbursement(dest, out var reason, out var hasInvoiced, out var hasNoInvoice))
                     {
                         try { File.Delete(dest); } catch { }
                         errors.Add(new ImportProblem(entry.Origin, reason, entry.Path));
                         continue;
                     }
-                    // Sources 末尾追加该报销单在磁盘上的原始完整路径，供 UI 层按路径+文件名去重
-                    result.Add(new DiscoveredFile(dest, entry.Origin, [.. entry.Sources, entry.Path], Invoices.Hash(File.ReadAllBytes(dest))));
+                    // Sources 末尾追加该报销单在磁盘上的原始完整路径，供 UI 层按路径+文件名去重；
+                    // 同时标注形态（HasInvoiced/HasNoInvoice），供 UI 判断展示发票明细/截图明细/两者标签页。
+                    result.Add(new DiscoveredFile(dest, entry.Origin, [.. entry.Sources, entry.Path], Invoices.Hash(File.ReadAllBytes(dest)), HasInvoiced: hasInvoiced, HasNoInvoice: hasNoInvoice));
                 }
                 else if (ArchiveFormats.Supports(entry.Path))
                 {
@@ -159,6 +161,8 @@ internal static partial class WorkerOperations
     {
         var xlsx = r.File ?? throw new InvalidDataException("未指定报销单");
         var p = WorkbookPackage.Read(xlsx);
+        // 替票分类基线：总计行及以上=正常有票，以下=替票；无总计行时全部按正常有票处理（不标替票）
+        var totalRow = FinanceTotalRow.Find(p);
         var sheet = WorkbookPackage.SheetPart(p, "已开票");
         var xml = WorkbookPackage.Xml(p[sheet]);
         var rels = WorkbookPackage.Xml(p[WorkbookPackage.RelPart(sheet)]).Root!.Elements()
@@ -192,7 +196,9 @@ internal static partial class WorkerOperations
         {
             var path = Path.Combine(extractDirectory, $"extract_{i + 1:0000}.pdf");
             File.WriteAllBytes(path, ordered[i].Bytes);
-            files.Add(new DiscoveredFile(path, Path.GetFileName(xlsx), [$"R{ordered[i].Row}C{ordered[i].Col}"], Invoices.Hash(ordered[i].Bytes), FinancePdfNames.Read(path)));
+            // 按总计行分界打标：行号 > 总计行 → 替票；否则正常有票（无总计行时全部按正常有票，不标替票）
+            var kind = totalRow is int tr && ordered[i].Row > tr ? FinanceFileKinds.Substitute : FinanceFileKinds.Invoice;
+            files.Add(new DiscoveredFile(path, Path.GetFileName(xlsx), [$"R{ordered[i].Row}C{ordered[i].Col}"], Invoices.Hash(ordered[i].Bytes), FinancePdfNames.Read(path), Kind: kind));
         }
         return new WorkerResult(Files: files, Target: $"提取 {files.Count} 张 PDF");
     }

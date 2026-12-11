@@ -302,6 +302,19 @@ internal static class EngineChecks
                 protoNote = $"；导出协议 {protoPassed} 项通过（Excel 环境）";
             }
         }
+        // ===== 报销单处理：已开票 sheet「总计」行定位（替票分类基线，纯 OpenXml 无需 Excel 环境）=====
+        // 替票口径：总计行以上=正常有票，以下=替票；FinanceTotalRow.Find 必须准确命中 A 列「总计」行号。
+        // 无「已开票」页时由 TrySheetPart 返回 null → Find 返回 null，纯无票单场景在 Task2 端到端覆盖。
+        if (File.Exists(protoTpl))
+        {
+            var totalRow = FinanceTotalRow.Find(WorkbookPackage.Read(protoTpl));
+            SelfTests.Assert(totalRow == 32, "总计行定位：空白模板已开票 sheet 总计行=32");
+            // 合法性放宽：无嵌入附件、但含「已开票/未开票」sheet 的报销单仍应入库（纯无票/空表兼容，不阻断）
+            var scanTpl = WorkerOperations.Run(new WorkerRequest("finance-scan", request.WorkDirectory, Inputs: [protoTpl]));
+            SelfTests.Assert(scanTpl.Files?.Count == 1, "finance-scan：无嵌入附件的模板报销单仍入库（合法性放宽）");
+            // 入库文件应标注形态：模板同时含已开票 + 未开票页 → 两个标志均为 true
+            SelfTests.Assert(scanTpl.Files![0].HasInvoiced && scanTpl.Files[0].HasNoInvoice, "finance-scan：入库文件标注 HasInvoiced/HasNoInvoice 形态");
+        }
         return new(Target:"44 项业务/配置检查通过" + protoNote);
     }
 }
