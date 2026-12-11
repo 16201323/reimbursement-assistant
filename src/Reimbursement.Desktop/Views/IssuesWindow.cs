@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Reimbursement.Desktop.Services;
 using Reimbursement.Desktop.ViewModels;
 
@@ -29,6 +30,8 @@ internal sealed class IssuesWindow : Window
     private readonly Dictionary<string, Button> _purposeChips = new();
     private readonly Dictionary<string, Button> _sevChips = new();
     private IReadOnlyList<ImportProblem> _lastVisible = Array.Empty<ImportProblem>();
+    // 重建定时器：搜索逐键、筛选切换、导入期间异常集合连发都会触发重建；合并到 120ms 空闲后只重建一次，避免切换/输入卡顿
+    private readonly DispatcherTimer _rebuildTimer;
 
     internal IssuesWindow(MainViewModel vm, Window owner)
     {
@@ -37,6 +40,8 @@ internal sealed class IssuesWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner; ResizeMode = ResizeMode.CanResize;
         DialogTheme.Apply(this);
         BuildUi();
+        _rebuildTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _rebuildTimer.Tick += (_, _) => { _rebuildTimer.Stop(); Rebuild(); };
         // 静默刷新：异常集合变化时只重绘列表，不 Activate/不抢焦点（降低打扰）
         _vm.Issues.CollectionChanged += OnIssuesChanged;
         Closed += (_, _) => _vm.Issues.CollectionChanged -= OnIssuesChanged;
@@ -77,7 +82,10 @@ internal sealed class IssuesWindow : Window
         return groups;
     }
 
-    private void OnIssuesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => Dispatcher.BeginInvoke(Rebuild);
+    private void OnIssuesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => Dispatcher.BeginInvoke(ScheduleRebuild);
+
+    // 合并触发：连续多次（导入连发 / 搜索逐键）只在空闲 120ms 后重建一次，减少 UI 线程全量重建卡片的次数
+    private void ScheduleRebuild() { _rebuildTimer.Stop(); _rebuildTimer.Start(); }
 
     private void BuildUi()
     {
@@ -108,7 +116,7 @@ internal sealed class IssuesWindow : Window
 
         var row2 = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
         _searchBox.Width = 280; _searchBox.Padding = new Thickness(8, 5, 8, 5);
-        _searchBox.TextChanged += (_, _) => { _search = _searchBox.Text; Rebuild(); };
+        _searchBox.TextChanged += (_, _) => { _search = _searchBox.Text; ScheduleRebuild(); };
         var searchHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         searchHost.Children.Add(new TextBlock { Text = "搜索：", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
         searchHost.Children.Add(_searchBox);
@@ -222,7 +230,9 @@ internal sealed class IssuesWindow : Window
         top.Children.Add(origin);
 
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Target24, "定位到列表中的该项", () => { _vm.FocusProblem(p); _owner.Activate(); Close(); });
+        // 「定位到列表」仅对发票列表类页签（月度/替票）有意义：无票数据在独立网格、通用异常无对应列表，不显示该入口
+        if (p.Purpose == InvoicePurposes.Monthly || p.Purpose == InvoicePurposes.Substitute)
+            AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Target24, "定位到列表中的该项", () => { _vm.FocusProblem(p); _owner.Activate(); Close(); });
         AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Copy24, "复制此条异常", () => SetClipboard(FormatIssue(p)));
         if (!string.IsNullOrEmpty(p.Path))
         {

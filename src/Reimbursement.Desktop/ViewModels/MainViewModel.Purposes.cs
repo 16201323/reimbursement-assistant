@@ -61,6 +61,11 @@ public sealed partial class MainViewModel
     public decimal VoidSubstituteAmount => AmountMath.VoidSubstitute(SubstituteAmount, NoInvoiceAmount);
     // 总应付 = 有票 + 无票（替票只 redistributes，不改变总额）
     public decimal TotalPayableAmount => AmountMath.TotalPayable(MonthlyAmount, NoInvoiceAmount);
+    // 底部大字「应发金额」与 BreakdownText 的「总应付」同口径（月度有票 + 无票）。
+    // 原 TotalAmount/TotalCount 仅计发票，纯无票场景会显示 ¥0.00，故这里单独暴露含无票的口径供底部栏绑定。
+    public string PayableText => $"¥{TotalPayableAmount:N2}";
+    public int PayableCount => TotalCount + ConfirmedNoInvoiceCount;
+    public string PayableLabel => $"应发金额 · {PayableCount} 项";
     // 底部汇总：有票 / 无票 / 替票 / [替票无效] / 总应付；替票无效仅在超额时展示，否则省略
     public string BreakdownText
     {

@@ -63,6 +63,20 @@ internal static class NoInvoiceChecks
             Expect(!vm.CanExport, "取消确认后不应可导出");
         });
 
+        Check("底部应发金额含无票：纯无票已确认时不为 ¥0.00，与总应付一致", () =>
+        {
+            var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            vm.NoInvoicePayments.Add(Row(88.50m, confirmed: true));
+            vm.NoInvoicePayments.Add(Row(11.50m, confirmed: true));
+            // 回归点：原 TotalAmount 仅计发票，纯无票场景底部显示 ¥0.00；PayableText/PayableLabel 必须含无票
+            Expect(BusinessRules.MoneyEquals(vm.TotalPayableAmount, 100m), $"总应付应为 100，实际 {vm.TotalPayableAmount}");
+            Expect(vm.PayableText == $"¥{100m:N2}", $"应发金额文案错误：{vm.PayableText}");
+            Expect(vm.PayableCount == 2 && vm.PayableLabel == "应发金额 · 2 项", $"应发计数文案错误：{vm.PayableLabel}");
+            // 未确认不计入应发
+            vm.NoInvoicePayments.Add(Row(999m, confirmed: false));
+            Expect(BusinessRules.MoneyEquals(vm.TotalPayableAmount, 100m), "未确认无票污染了应发金额");
+        });
+
         Check("金额拒绝负数并归零，改回正数即时生效", () =>
         {
             var vm = create(); vm.ActivePurpose = InvoicePurposes.NoInvoice;

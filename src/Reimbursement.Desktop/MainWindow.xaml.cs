@@ -142,8 +142,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if(!Model.CanExport)return;
         if(Model.EmptySideWarning.Length>0 && Views.AppDialog.Show(this,Model.EmptySideWarning+"\n是否确认无须填写并继续导出？","请检查报销内容",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
-        // 按导出模式加后缀区分文件名；新建导出不加时间戳（与现有规则一致），追加模式仍加时间戳避免覆盖。
-        var suffix=mode switch{"invoiced"=>"-已开票报销单","uninvoiced"=>"-未开票报销单",_=>"-报销单"};
+        // 文件名样式：报销单_年月_(已开票/未开票/全部)；新建导出不加时间戳，追加模式仍加时间戳避免覆盖。
+        var suffix=mode switch{"invoiced"=>"_已开票","uninvoiced"=>"_未开票",_=>"_全部"};
         var baseName=$"报销单_{Model.Year:D4}{Model.Month:D2}{suffix}";
         var fileName=Model.IsAppend?$"{baseName}_{DateTime.Now:yyyyMMddHHmm}.xlsx":$"{baseName}.xlsx";
         var dialog=new Microsoft.Win32.SaveFileDialog{Filter="Excel 报销单|*.xlsx",FileName=fileName,OverwritePrompt=true};
