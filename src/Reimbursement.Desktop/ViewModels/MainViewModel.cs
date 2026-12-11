@@ -58,7 +58,12 @@ public sealed partial class MainViewModel : ObservableObject
     public int IssueCount => Issues.Count;
     public bool HasIssues => Issues.Count > 0;
     public string TotalText => $"¥{TotalAmount:N2}";
-    public string SummaryText => $"已选 {SelectedCount} 张　·　可报销 {EligibleCount} 张　·　未选择 {ExcludedCount} 张";
+    // 底部全局汇总口径与右侧「应发金额」(PayableCount=TotalCount+IncludedNoInvoiceCount) 一致：发票 + 无票合并计数。
+    // 原仅计 Invoices，纯无票场景三项全 0（用户反馈：选中 3 张无票截图，底部仍显示已选 0 张）。
+    // 不动 SelectedCount/EligibleCount/ExcludedCount——导出 Notice(Runtime.cs) 与多处测试依赖其「仅发票」语义；
+    // 无票侧直接取 NoInvoicePayments 对应计数：已选=IsIncluded，可报销=IsEligible，未选择=!IsIncluded，与发票同口径。
+    public string SummaryText =>
+        $"已选 {SelectedCount + IncludedNoInvoiceCount} 张　·　可报销 {EligibleCount + NoInvoicePayments.Count(r => r.IsEligible)} 张　·　未选择 {ExcludedCount + NoInvoicePayments.Count(r => !r.IsIncluded)} 张";
     public string TotalLabel => $"应发金额 · {TotalCount} 张";
     private bool _taskLocked;
     public void LockTask() { _taskLocked=true; Refresh(); }

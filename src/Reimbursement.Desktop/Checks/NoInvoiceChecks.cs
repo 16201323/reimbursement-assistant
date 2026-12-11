@@ -88,6 +88,9 @@ internal static class NoInvoiceChecks
             // 未纳入不计入应发
             vm.NoInvoicePayments.Add(Row(999m, confirmed: false));
             Expect(BusinessRules.MoneyEquals(vm.TotalPayableAmount, 100m), "未纳入无票污染了应发金额");
+            // 底部「已选/可报销/未选择」为全局汇总口径，必须含无票；原仅计发票，纯无票场景三项全 0（回归点）
+            Expect(vm.SummaryText.Contains("已选 2 张") && vm.SummaryText.Contains("可报销 2 张") && vm.SummaryText.Contains("未选择 1 张"),
+                $"底部统计漏算无票：{vm.SummaryText}");
         });
 
         Check("金额拒绝负数并归零，改回正数即时生效", () =>
