@@ -93,7 +93,7 @@ public sealed partial class MainViewModel
     public void Report(Exception ex,string? path=null)
     {
         // 原始异常只写入日志，界面统一展示中文友好提示，避免英文系统错误直接抛给用户。
-        LocalFiles.Log("处理失败",ex);if(_shuttingDown)return;var message=UserMessage.From(ex);Notice=message;Issues.Add(new(path??"任务",message,path,Purpose:""));IssuesChanged?.Invoke();
+        LocalFiles.Log("处理失败",ex);if(_shuttingDown)return;var message=UserMessage.From(ex);Notice=message;Issues.Add(new(path??"任务",message,path,ProblemSeverity.Error));IssuesChanged?.Invoke();
     }
     private static InvoiceRow From(Invoice? data,string path,string origin,string[] sources,string? error=null,bool historical=false,string? id=null,string purpose=InvoicePurposes.Monthly,string sha256="") => new()
     {
@@ -168,7 +168,7 @@ public sealed partial class MainViewModel
                     var invoice=result.Invoices!.Single() with {SourceFiles=file.Sources,Purpose=purpose};row=From(invoice,file.Path,file.Origin,file.Sources);
                 }
                 catch(OperationCanceledException){throw;}
-                catch(Exception ex){var message=UserMessage.From(ex);row=From(null,file.Path,file.Origin,file.Sources,message,purpose:purpose,sha256:file.Sha256);Issues.Add(new(file.Origin,message,file.Path,Purpose:purpose));LocalFiles.Log("识别失败",ex);}
+                catch(Exception ex){var message=UserMessage.From(ex);row=From(null,file.Path,file.Origin,file.Sources,message,purpose:purpose,sha256:file.Sha256);Issues.Add(new(file.Origin,message,file.Path,ProblemSeverityRules.ForRecognition(message),purpose));LocalFiles.Log("识别失败",ex);}
                 AddRow(row);Revalidate();if(SelectedInvoice==null && row.Purpose==ActivePurpose)SelectedInvoice=row;
             }
             Notice=$"已处理 {discovered.Count} 个 PDF；{ProblemCount} 张不可报销。";End("导入完成");

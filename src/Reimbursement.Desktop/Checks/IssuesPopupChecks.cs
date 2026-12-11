@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 using Reimbursement.Desktop.ViewModels;
 
@@ -58,7 +59,29 @@ internal static class IssuesPopupChecks
             finally { vm.ShutdownAsync().GetAwaiter().GetResult(); }
         });
 
-        output.AppendLine($"RESULT: {2 - failures}/2 passed");
+        Check("识别失败与含多张发票定级为错误级", () =>
+        {
+            // 与 InvoiceRow 行颜色（红色严重异常）、Contracts 注释（Error=发票识别失败/文件异常）对齐：
+            // 识别失败、含多张发票必须是错误级；非付款账单按设计保持警告级（员工可核对的拦截警示）。
+            Expect(ProblemSeverityRules.ForRecognition("识别失败：PDF文字层无法读取") == ProblemSeverity.Error, "识别失败应为错误级");
+            Expect(ProblemSeverityRules.ForRecognition("识别失败：含多张发票：发现多个完整独立票面及各自身份") == ProblemSeverity.Error, "含多张发票应为错误级");
+            Expect(ProblemSeverityRules.ForRecognition("非付款账单") == ProblemSeverity.Warning, "非付款账单应保持警告级");
+        });
+
+        Check("Report 任务级失败异常定级为错误级", () =>
+        {
+            var vm = new MainViewModel();
+            try
+            {
+                // Report 覆盖打开文件失败、导入/重试/读历史整体异常等文件/操作级失败，按设计应为错误级而非警告级
+                vm.Report(new FileNotFoundException());
+                Expect(vm.Issues.Count >= 1, "Report 未写入异常列表");
+                Expect(vm.Issues.Last().Severity == ProblemSeverity.Error, "Report 路径异常应为错误级");
+            }
+            finally { vm.ShutdownAsync().GetAwaiter().GetResult(); }
+        });
+
+        output.AppendLine($"RESULT: {4 - failures}/4 passed");
         return (failures, output.ToString());
     }
 }

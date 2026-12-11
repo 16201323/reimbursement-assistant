@@ -33,6 +33,21 @@ public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs 
 public enum ProblemSeverity { Warning, Error }
 // Origin=来源/文件名（展示用）；Purpose=所属页签（InvoicePurposes 常量，空串=通用/跨页签），供异常弹窗按页签筛选与定位
 public record ImportProblem(string Origin, string Message, string? Path = null, ProblemSeverity Severity = ProblemSeverity.Warning, string Purpose = "");
+// 异常级别判定规则集中处：与 InvoiceRow 行颜色、IssuesWindow 弹窗级别保持一致，避免散落各处漏传 Severity 导致级别错位。
+public static class ProblemSeverityRules
+{
+    /// <summary>识别阶段异常定级：读不到可用票面的严重异常（识别失败/含多张发票）为错误级，其余为警告级。</summary>
+    public static ProblemSeverity ForRecognition(string? message)
+    {
+        if (string.IsNullOrEmpty(message)) return ProblemSeverity.Warning;
+        // worker 端识别异常均以“识别失败：”开头抛出（含 RecognitionIdentity 的“含多张发票”），
+        // 经 UserMessage.From 中文原样保留；命中即判错误级，与 InvoiceRow 行颜色（红）、弹窗级别一致。
+        if (message.Contains("识别失败", StringComparison.Ordinal)
+            || message.Contains("含多张发票", StringComparison.Ordinal))
+            return ProblemSeverity.Error;
+        return ProblemSeverity.Warning;
+    }
+}
 public record FinanceInvoiceMetadata(string Number, string Seller, decimal? Amount);
 public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
