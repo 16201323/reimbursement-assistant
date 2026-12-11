@@ -48,11 +48,14 @@
       </StackPanel>
 
      </DockPanel>
-     <ui:DataGrid Grid.Row="1" ItemsSource="{Binding Reimbursements}" SelectedItem="{Binding SelectedReimbursement}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" CanUserResizeRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#405365" BorderThickness="0" Background="#202E3B" RowHeaderWidth="0" MinRowHeight="56" EnableRowVirtualization="True" RowStyle="{StaticResource FinanceRowStyle}" CellStyle="{StaticResource FinanceCellStyle}">
+     <ui:DataGrid x:Name="ReimbursementGrid" Grid.Row="1" ItemsSource="{Binding Reimbursements}" SelectedItem="{Binding SelectedReimbursement}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" CanUserResizeRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#405365" BorderThickness="0" Background="#202E3B" RowHeaderWidth="0" MinRowHeight="56" EnableRowVirtualization="True" RowDetailsVisibilityMode="VisibleWhenSelected" RowStyle="{StaticResource FinanceRowStyle}" CellStyle="{StaticResource FinanceCellStyle}">
       <DataGrid.Columns>
        <DataGridTemplateColumn Header="" Width="44"><DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanOperate}" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
        <DataGridTemplateColumn Header="文件 / 来源" Width="2.2*" MinWidth="140"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Center" Margin="8,8"><TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"/><TextBlock Text="{Binding SourceDetail}" Style="{StaticResource Caption}" FontSize="12" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding SourceDetail}"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
        <DataGridTextColumn Header="PDF数" Binding="{Binding PdfCountText}" Width="70"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <!-- Task 4：截图数（未开票 sheet 内嵌截图）+ 总应付（票面/JSON 重算，篡改差异时红色高亮） -->
+       <DataGridTextColumn Header="截图数" Binding="{Binding ShotCountText}" Width="70"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+       <DataGridTextColumn Header="总应付" Binding="{Binding TotalPayableText}" Width="92"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0,8,0"/><Setter Property="FontWeight" Value="SemiBold"/><Style.Triggers><DataTrigger Binding="{Binding HasDiscrepancy}" Value="True"><Setter Property="Foreground" Value="#E5484D"/></DataTrigger></Style.Triggers></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
        <DataGridTemplateColumn Header="状态" Width="100"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border BorderBrush="{Binding StatusColor}" BorderThickness="1" CornerRadius="3" Padding="6,2" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock Text="{Binding Status}" Foreground="{Binding StatusColor}" FontSize="12" FontWeight="SemiBold"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
        <DataGridTemplateColumn Header="操作" Width="112"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0">
         <ui:Button Icon="{ui:SymbolIcon ArrowDownload24}" Style="{StaticResource IconButton}" ToolTip="导出该报销单的全部发票 PDF" AutomationProperties.Name="导出该报销单的全部发票 PDF" Command="{Binding DataContext.ExportRowCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" IsEnabled="{Binding CanOperate}"/>
@@ -60,6 +63,20 @@
         <ui:Button Icon="{ui:SymbolIcon Search24}" Style="{StaticResource IconButton}" ToolTip="识别该报销单内的发票 PDF" AutomationProperties.Name="识别该报销单内的发票 PDF" Command="{Binding DataContext.RecognizeCommand, RelativeSource={RelativeSource AncestorType={x:Type ui:DataGrid}}}" CommandParameter="{Binding}" IsEnabled="{Binding CanOperate}"/>
        </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
       </DataGrid.Columns>
+      <!-- Task 4：选中行展开 5 项金额明细（有票/无票/替票/替票无效/总应付）；无汇总时各项显示 — -->
+      <DataGrid.RowDetailsTemplate>
+       <DataTemplate>
+        <Border Background="#16222D" Padding="14,8" BorderBrush="#405365" BorderThickness="0,1,0,0">
+         <WrapPanel Orientation="Horizontal">
+          <Border Margin="0,0,18,4"><StackPanel><TextBlock Text="有票" Style="{StaticResource Caption}" FontSize="11"/><TextBlock Text="{Binding InvoicedText}" FontWeight="SemiBold" FontSize="13"/></StackPanel></Border>
+          <Border Margin="0,0,18,4"><StackPanel><TextBlock Text="无票" Style="{StaticResource Caption}" FontSize="11"/><TextBlock Text="{Binding NoInvoiceText}" FontWeight="SemiBold" FontSize="13"/></StackPanel></Border>
+          <Border Margin="0,0,18,4"><StackPanel><TextBlock Text="替票" Style="{StaticResource Caption}" FontSize="11"/><TextBlock Text="{Binding SubstituteText}" FontWeight="SemiBold" FontSize="13"/></StackPanel></Border>
+          <Border Margin="0,0,18,4"><StackPanel><TextBlock Text="替票无效" Style="{StaticResource Caption}" FontSize="11"/><TextBlock Text="{Binding VoidSubstituteText}" FontWeight="SemiBold" FontSize="13"/></StackPanel></Border>
+          <Border Margin="0,0,0,4"><StackPanel><TextBlock Text="总应付" Style="{StaticResource Caption}" FontSize="11"/><TextBlock Text="{Binding TotalPayableText}" FontWeight="Bold" FontSize="14" Foreground="#6AD4CE"/></StackPanel></Border>
+         </WrapPanel>
+        </Border>
+       </DataTemplate>
+      </DataGrid.RowDetailsTemplate>
      </ui:DataGrid>
      <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="14,10"><TextBlock Text="支持 xlsx 报销单与 zip / rar 压缩包；合法报销单将提取内嵌发票 PDF。" Style="{StaticResource Caption}" TextWrapping="Wrap"/></Border>
     </Grid>

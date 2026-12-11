@@ -240,9 +240,13 @@ public sealed class FinanceViewModel : ObservableObject
         if (row is not { CanOperate: true, Source: not null } || row.ExtractedPdfs != null) return;
         try
         {
-            var result = await RunAsync(new WorkerRequest("finance-extract", _taskDirectory) { File = row.Source.Path });
+            // 调 finance-summarize：一次 worker 往返同时拿到提取结果（Files，含 PDF+截图分类）与金额汇总（Summary）
+            var result = await RunAsync(new WorkerRequest("finance-summarize", _taskDirectory) { File = row.Source.Path });
             row.ExtractedPdfs = result.Files ?? [];
-            row.PdfCount = row.ExtractedPdfs.Count;
+            // PDF 数只计非截图（Kind != Shot）；截图数单独入 ShotCount 列（Task 2/4）
+            row.PdfCount = row.ExtractedPdfs.Count(f => f.Kind != FinanceFileKinds.Shot);
+            row.ShotCount = row.ExtractedPdfs.Count(f => f.Kind == FinanceFileKinds.Shot);
+            row.Summary = result.Summary;
             TotalPdfCount = Reimbursements.Sum(r => r.PdfCount); RefreshSelection();
         }
         catch (OperationCanceledException) { throw; }
@@ -257,11 +261,12 @@ public sealed class FinanceViewModel : ObservableObject
         {
             await ExtractRowAsync(row);
             if (row.ExtractedPdfs is not { Count: > 0 }) { Notice = "该报销单未提取到内嵌发票 PDF。"; return; }
-            var inputs = row.ExtractedPdfs.Select(f => f.Path).ToArray();
+            // 识别只喂 PDF（Kind != Shot）；截图不是 PDF，送入会识别失败（Task 2 引入截图后修正）
+            var inputs = row.ExtractedPdfs.Where(f => f.Kind != FinanceFileKinds.Shot).Select(f => f.Path).ToArray();
             var result = await RunAsync(new WorkerRequest("finance-recognize", _taskDirectory, Inputs: inputs));
             row.RecognizedInvoices = result.Invoices ?? [];
             row.RecognizeErrors = result.Errors ?? [];
-            row.PdfCount = row.ExtractedPdfs.Count;
+            row.PdfCount = row.ExtractedPdfs.Count(f => f.Kind != FinanceFileKinds.Shot);
             var ok = row.RecognizedInvoices.Count; var fail = row.RecognizeErrors.Count;
             row.IsRecognized = true;
             row.Status = fail == 0 ? $"已识别 {ok} 张" : $"识别 {ok} 成功 / {fail} 失败";
@@ -465,6 +470,37 @@ public sealed class FinanceReimbursementRow : ObservableObject
     public bool CanOperate { get => _canOperate; set => Set(ref _canOperate, value); }
     private bool _isRecognized;
     public bool IsRecognized { get => _isRecognized; set => Set(ref _isRecognized, value); }
+    // ===== Task 4：金额汇总（finance-summarize）与截图数展示 =====
+    // Summary 懒加载：提取后由 summarize 填充；null 表示尚未汇总（金额列显示 —）。
+    private FinanceSummary? _summary;
+    public FinanceSummary? Summary
+    {
+        get => _summary;
+        set
+        {
+            if (Set(ref _summary, value))
+            {
+                // 金额相关显示属性全部依赖 Summary，统一刷新
+                Notify(nameof(HasDiscrepancy)); Notify(nameof(InvoicedText)); Notify(nameof(NoInvoiceText));
+                Notify(nameof(SubstituteText)); Notify(nameof(VoidSubstituteText)); Notify(nameof(TotalPayableText));
+            }
+        }
+    }
+    // 形态标志：来源 DiscoveredFile 在 scan 时已标注（Task 1），纯无票时 HasInvoiced=false
+    public bool HasInvoiced => Source?.HasInvoiced ?? false;
+    public bool HasNoInvoice => Source?.HasNoInvoice ?? false;
+    // 存在篡改差异时高亮（总应付前景色变红）
+    public bool HasDiscrepancy => _summary?.Discrepancies.Count > 0;
+    // 截图数：提取后从 ExtractedPdfs 中 Kind=Shot 的条目统计（Task 2）
+    private int _shotCount;
+    public int ShotCount { get => _shotCount; set { if (Set(ref _shotCount, value)) Notify(nameof(ShotCountText)); } }
+    public string ShotCountText => _shotCount > 0 ? _shotCount.ToString() : "—";
+    // 金额文本：0 或无汇总显示 —（纯无票时 有票/替票/作废替票 自然为 —）
+    public string InvoicedText => _summary?.InvoicedAmount is > 0 ? _summary.InvoicedAmount.ToString("N2") : "—";
+    public string NoInvoiceText => _summary?.NoInvoiceAmount is > 0 ? _summary.NoInvoiceAmount.ToString("N2") : "—";
+    public string SubstituteText => _summary?.SubstituteAmount is > 0 ? _summary.SubstituteAmount.ToString("N2") : "—";
+    public string VoidSubstituteText => _summary?.VoidSubstitute is > 0 ? _summary.VoidSubstitute.ToString("N2") : "—";
+    public string TotalPayableText => _summary is not null ? _summary.TotalPayable.ToString("N2") : "—";
     public List<DiscoveredFile>? ExtractedPdfs { get; set; }
     public List<Invoice>? RecognizedInvoices { get; set; }
     public List<ImportProblem>? RecognizeErrors { get; set; }

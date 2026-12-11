@@ -74,6 +74,37 @@ internal static class FinanceChecks
 
         // 4.5) 截图（仅 --capture）：往财务窗口灌合成数据，走真实 LoadDetail 填充明细表后截图
         if (((FinanceViewModel)finance.DataContext).DialogOwner != finance) throw new InvalidOperationException("财务对话框必须属于当前财务窗口");
+
+        // 4.1) Task 4：左侧列表「截图数 / 总应付」列头 + 金额/截图文本绑定（合成数据，不依赖 worker）
+        var rGrid = (DataGrid)finance.FindName("ReimbursementGrid");
+        if (rGrid == null) throw new InvalidOperationException("左侧报销单列表应命名为 ReimbursementGrid");
+        var headers = rGrid.Columns.Select(c => (c.Header as string) ?? "").ToList();
+        if (!headers.Contains("截图数")) throw new InvalidOperationException("左侧列表缺少「截图数」列");
+        if (!headers.Contains("总应付")) throw new InvalidOperationException("左侧列表缺少「总应付」列");
+        // 金额文本用当前文化格式化（ToString("N2") 可能含千分位，如 1,147.00），与绑定属性口径一致
+        string N(decimal v) => v.ToString("N2");
+        // 含差异的合成行：有票 220 / 替票 1147 / 无票 100 / 作废替票 1047 / 总应付 320，1 条差异、2 张截图
+        var sumRow = new FinanceReimbursementRow
+        {
+            FileName = "test.xlsx", CanOperate = true, ShotCount = 2,
+            Summary = new FinanceSummary(220m, 1147m, 100m, 1047m, 320m,
+                [new FinanceDiscrepancy("新开票", 150m, 1147m, -997m)], []),
+        };
+        if (sumRow.ShotCountText != "2") throw new InvalidOperationException($"截图数文本应为 2，实际 {sumRow.ShotCountText}");
+        if (sumRow.TotalPayableText != N(320m)) throw new InvalidOperationException($"总应付文本应为 {N(320m)}，实际 {sumRow.TotalPayableText}");
+        if (sumRow.InvoicedText != N(220m) || sumRow.SubstituteText != N(1147m) || sumRow.NoInvoiceText != N(100m) || sumRow.VoidSubstituteText != N(1047m))
+            throw new InvalidOperationException($"展开金额文本不符：有票={sumRow.InvoicedText} 替票={sumRow.SubstituteText} 无票={sumRow.NoInvoiceText} 作废替票={sumRow.VoidSubstituteText}");
+        if (!sumRow.HasDiscrepancy) throw new InvalidOperationException("含差异时 HasDiscrepancy 应为 true");
+        // 纯无票行：有票/替票/作废替票为 —，无票与总应付有值
+        var noOnlyRow = new FinanceReimbursementRow
+        {
+            FileName = "no.xlsx", CanOperate = true,
+            Summary = new FinanceSummary(0m, 0m, 100m, 0m, 100m, [], []),
+        };
+        if (noOnlyRow.InvoicedText != "—" || noOnlyRow.SubstituteText != "—" || noOnlyRow.VoidSubstituteText != "—")
+            throw new InvalidOperationException($"纯无票时有票/替票/作废替票应为 —：有票={noOnlyRow.InvoicedText} 替票={noOnlyRow.SubstituteText} 作废={noOnlyRow.VoidSubstituteText}");
+        if (noOnlyRow.NoInvoiceText != N(100m) || noOnlyRow.TotalPayableText != N(100m))
+            throw new InvalidOperationException($"纯无票无票/总应付文本不符：无票={noOnlyRow.NoInvoiceText} 总应付={noOnlyRow.TotalPayableText}");
         if (capture)
         {
             var fvm = (FinanceViewModel)finance.DataContext;
