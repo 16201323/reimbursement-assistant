@@ -128,6 +128,8 @@ public sealed partial class MainViewModel
             if(row.IsHistorical&&status!="可报销")throw new InvalidDataException("历史附件校验失败："+reason);
         }
         VisibleInvoices.SortDescriptions.Clear();VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Date),System.ComponentModel.ListSortDirection.Ascending));VisibleInvoices.SortDescriptions.Add(new(nameof(InvoiceRow.Category),System.ComponentModel.ListSortDirection.Ascending));
+        // 重判无票记录的月份归属：改月/改公司后，跨月行自动取消确认、不计入合计与导出（与导入注入同口径）
+        foreach (var r in NoInvoicePayments) { r.TaskYear = Year; r.TaskMonth = Month; }
         VisibleInvoices.Refresh();Refresh();
     }
     private string DuplicateReason(string first)
@@ -231,6 +233,8 @@ public sealed partial class MainViewModel
                         Note=decision.Note??"",
                         Confirmed=false
                     };
+                    // 注入当前任务年月，让行模型据此判定「月份不符」：跨月截图状态标红、不可确认、不计入合计与导出
+                    row.TaskYear=Year;row.TaskMonth=Month;
                     NoInvoicePayments.Add(row);added++;
                     if(SelectedNoInvoice==null)SelectedNoInvoice=row;
                 }

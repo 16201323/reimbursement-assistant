@@ -291,6 +291,46 @@ internal static class NoInvoiceChecks
             finally { window.Close(); }
         });
 
+        Check("月份不符：跨月无票行标红、禁确认、不计合计、不进导出、全选跳过、改本月后恢复", () =>
+        {
+            var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            // 任务锁定 2026 年 12 月：cross 是 11 月（跨月），match 是 12 月（匹配）
+            var cross = new NoInvoiceRow { Sha256 = Guid.NewGuid().ToString("N"), Origin = "c.png", Date = new DateTime(2026, 11, 9), Category = "交通票据", Amount = 300m };
+            var match = new NoInvoiceRow { Sha256 = Guid.NewGuid().ToString("N"), Origin = "m.png", Date = new DateTime(2026, 12, 9), Category = "其他费用", Amount = 45m };
+            cross.TaskYear = 2026; cross.TaskMonth = 12;
+            match.TaskYear = 2026; match.TaskMonth = 12;
+            vm.NoInvoicePayments.Add(cross); vm.NoInvoicePayments.Add(match);
+
+            Expect(cross.StatusText == "月份不符" && !cross.IsMonthMatch, "跨月行状态应为「月份不符」");
+            Expect(cross.StatusColor == "#E07C7C", "跨月行状态色应为红色警示");
+            Expect(!cross.CanToggleConfirmed && !vm.ConfirmNoInvoiceCommand.CanExecute(cross), "跨月行不应允许确认");
+            Expect(match.StatusText == "待确认" && match.CanToggleConfirmed, "本月行应为待确认且可确认");
+
+            // 不变量：跨月行即便强行置已确认也会被拒绝（Confirmed setter 防御），不计入合计与导出
+            cross.Confirmed = true;
+            Expect(!cross.Confirmed, "跨月行置确认应被拒绝");
+            match.Confirmed = true;
+            Expect(vm.ConfirmedNoInvoiceCount == 1 && BusinessRules.MoneyEquals(vm.ConfirmedNoInvoiceAmount, 45m),
+                $"合计只应计本月行，实际 count={vm.ConfirmedNoInvoiceCount} amount={vm.ConfirmedNoInvoiceAmount}");
+            var built = vm.BuildNoInvoicePayments();
+            Expect(built.Count == 1 && built[0].Date == "2026-12-09", "导出集合只应包含本月已确认行");
+
+            // 全选跳过跨月行
+            cross.Confirmed = false; match.Confirmed = false;
+            vm.SelectAllNoInvoiceCommand.Execute(null);
+            Expect(!cross.Confirmed && match.Confirmed, "全选不应确认跨月行");
+
+            // 把跨月行日期改成本月 → 状态恢复待确认、可确认
+            cross.Date = new DateTime(2026, 12, 15);
+            Expect(cross.IsMonthMatch && cross.StatusText == "待确认" && cross.CanToggleConfirmed,
+                "跨月行改成本月后应恢复为待确认且可确认");
+
+            // 改任务月份导致本月行变跨月 → 自动取消确认（ReevaluateMonth 口径）
+            match.TaskMonth = 11;
+            Expect(!match.IsMonthMatch && !match.Confirmed && match.StatusText == "月份不符",
+                "改月后原本月行应变月份不符并自动取消确认");
+        });
+
         return (failures, output.ToString());
     }
 }

@@ -31,9 +31,9 @@ public sealed partial class MainViewModel
     public bool IsNoInvoiceEmpty => IsNoInvoice && NoInvoicePayments.Count == 0;
     public bool HasNoInvoiceSelected => SelectedNoInvoice is not null;
     public bool CanPreviewZoom => HasInvoice || HasNoInvoiceSelected;
-    // 仅已确认记录计入合计与导出；这是无票对冲的数据源
-    public decimal ConfirmedNoInvoiceAmount => NoInvoicePayments.Where(r => r.Confirmed).Sum(r => r.Amount);
-    public int ConfirmedNoInvoiceCount => NoInvoicePayments.Count(r => r.Confirmed);
+    // 仅「已确认且月份匹配」记录计入合计与导出；跨月行即便已确认也不计入（Worker 端有同名兜底校验，这里提前过滤避免导出时报错）
+    public decimal ConfirmedNoInvoiceAmount => NoInvoicePayments.Where(r => r.Confirmed && r.IsMonthMatch).Sum(r => r.Amount);
+    public int ConfirmedNoInvoiceCount => NoInvoicePayments.Count(r => r.Confirmed && r.IsMonthMatch);
     public int NoInvoiceTotalCount => NoInvoicePayments.Count;
     // 无票页签工具栏计数文案（仅计已确认参与对冲）
     public string NoInvoiceCountText => $"无票 {NoInvoiceTotalCount} 笔 · 已确认 {ConfirmedNoInvoiceCount} 笔 · ¥{ConfirmedNoInvoiceAmount:N2}";
@@ -67,8 +67,8 @@ public sealed partial class MainViewModel
         }, _ => !IsBusy && !IsCorrecting);
         SelectAllNoInvoiceCommand = new(_ =>
         {
-            // 仅确认三项齐全的行：未填齐的截图不能批量计入报销，保持待确认由员工补全后再确认
-            foreach (var r in NoInvoicePayments) if (r.IsReadyToConfirm) r.Confirmed = true;
+            // 仅确认「月份匹配且三项齐全」的行：跨月/未填齐的截图不能批量计入报销，保持待确认或月份不符由员工处理
+            foreach (var r in NoInvoicePayments) if (r.IsReadyToConfirm && r.CanToggleConfirmed) r.Confirmed = true;
             OnNoInvoiceChanged();
         }, _ => !IsBusy && HasNoInvoice);
         ClearNoInvoiceCommand = new(_ => { foreach (var r in NoInvoicePayments) r.Confirmed = false; OnNoInvoiceChanged(); }, _ => !IsBusy && HasNoInvoice);
@@ -101,10 +101,10 @@ public sealed partial class MainViewModel
         if (SelectedNoInvoice == row) SelectedNoInvoice = NoInvoicePayments.FirstOrDefault();
         _exported = false; Notice = "已从本任务移除该无票记录，原截图文件保留。"; OnNoInvoiceChanged();
     }
-    // 供导出（Task 9）与历史回写（Task 10）使用：仅取已确认记录，映射为契约 NoInvoicePayment
+    // 供导出（Task 9）与历史回写（Task 10）使用：仅取「已确认且月份匹配」记录，映射为契约 NoInvoicePayment
     public List<NoInvoicePayment> BuildNoInvoicePayments()
-        => NoInvoicePayments.Where(r => r.Confirmed)
-            // 已确认行的类别必然有效（确认门控 IsReadyToConfirm 要求类别非空），故此处可安全断言非 null
+        => NoInvoicePayments.Where(r => r.Confirmed && r.IsMonthMatch)
+            // 已确认且本月的行类别必然有效（确认门控 IsReadyToConfirm 要求类别非空），故此处可安全断言非 null
             .Select(r => new NoInvoicePayment(r.StoredPath, r.Sha256, r.Date.ToString("yyyy-MM-dd"), r.Category!, r.Amount, true, r.Origin, string.IsNullOrEmpty(r.Note) ? null : r.Note))
             .ToList();
     // 供历史回读恢复（Task 10）使用：用契约记录重建行，默认已确认
@@ -122,6 +122,8 @@ public sealed partial class MainViewModel
                 Category = NoInvoiceCategories.Contains(p.Category) ? p.Category : "其他费用",
                 Amount = p.Amount, Confirmed = p.Confirmed, Note = p.Note ?? ""
             };
+            // 注入当前任务年月：若历史记录跨月，行模型会自动取消其确认态（与导入/改月同口径），不计入合计与导出
+            row.TaskYear = Year; row.TaskMonth = Month;
             NoInvoicePayments.Add(row);
         }
         SelectedNoInvoice = NoInvoicePayments.FirstOrDefault();
