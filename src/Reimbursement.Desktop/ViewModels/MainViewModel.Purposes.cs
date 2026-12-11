@@ -30,8 +30,8 @@ public sealed partial class MainViewModel
                     : "选择发票以查看原件";
                 Notify(nameof(PreviewImage));
             }
-            // 切到无票页签时：重置类别筛选为全部（避免有票页签的筛选串台滤光无票行），并恢复无票选中行
-            if (value == InvoicePurposes.NoInvoice) { Category = "全部"; SelectedNoInvoice = NoInvoicePayments.FirstOrDefault(); }
+            // 切到无票页签时：复位无票侧独立筛选为全部（有票 Category 保留不被清，两页签筛选互不串台），并恢复无票选中行
+            if (value == InvoicePurposes.NoInvoice) { NoInvoiceCategory = "全部"; SelectedNoInvoice = NoInvoicePayments.FirstOrDefault(); }
             VisibleInvoices.Refresh();
             // 无票页签不显示发票列表，SelectedInvoice 置空由可见集合为空自然驱动
             SelectedInvoice = VisibleInvoices.Cast<InvoiceRow>().FirstOrDefault(r => r.RowId == _purposeSelections.GetValueOrDefault(value))
@@ -47,7 +47,8 @@ public sealed partial class MainViewModel
         get => ActivePurpose switch { InvoicePurposes.Substitute => 1, InvoicePurposes.NoInvoice => 2, _ => 0 };
         set => ActivePurpose = value switch { 1 => InvoicePurposes.Substitute, 2 => InvoicePurposes.NoInvoice, _ => InvoicePurposes.Monthly };
     }
-    public bool ShowCategoryFilter => !IsSubstitute && !IsNoInvoice;
+    public bool ShowCategoryFilter => !IsSubstitute && !IsNoInvoice;          // 有票页签显示「发票费用类别」筛选下拉
+    public bool ShowNoInvoiceCategoryFilter => IsNoInvoice;                    // 无票页签显示独立的「费用类别」筛选下拉
     public bool CanSwitchPurpose => !IsCorrecting;
     public bool IsPurposeEmpty => !IsNoInvoice && !Invoices.Any(r => r.Purpose == ActivePurpose);
     public string BuyerColumnHeader => IsSubstitute ? "购买方" : "费用 / 购买方";

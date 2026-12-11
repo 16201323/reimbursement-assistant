@@ -48,7 +48,8 @@ public sealed partial class MainViewModel
     private void InitializeNoInvoice()
     {
         VisibleNoInvoicePayments = CollectionViewSource.GetDefaultView(NoInvoicePayments);
-        VisibleNoInvoicePayments.Filter = o => o is NoInvoiceRow r && (Category == "全部" || r.Category == Category);
+        // 无票列表按独立的 NoInvoiceCategory 筛选（与有票 Category 隔离，避免切页签串台滤光）
+        VisibleNoInvoicePayments.Filter = o => o is NoInvoiceRow r && (NoInvoiceCategory == "全部" || r.Category == NoInvoiceCategory);
         // 默认按日期升序展示（同日记录保持导入顺序），避免列表按导入先后乱序（如 12-09、12-10、12-05）；
         // 未填写日期(Date==MinValue)的记录排在最前，便于员工先补全日期再确认。
         VisibleNoInvoicePayments.SortDescriptions.Add(new SortDescription(nameof(NoInvoiceRow.Date), ListSortDirection.Ascending));

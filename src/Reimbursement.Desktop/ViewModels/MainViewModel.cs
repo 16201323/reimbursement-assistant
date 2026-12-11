@@ -13,6 +13,9 @@ public sealed partial class MainViewModel : ObservableObject
     public ICollectionView VisibleInvoices { get; }
     public UpdateViewModel Update { get; }
     public string[] Categories { get; } = ["全部", "住宿费", "车辆费", "交通票据", "其他费用"];
+    // 无票页签费用类别筛选下拉源：在无票允许类别（NoInvoiceCategories，编辑表单用、不含「全部」）前补「全部」，
+    // 与有票侧 Categories 内容一致，但语义独立——避免与有票筛选共用状态导致切页签串台。
+    public string[] NoInvoiceFilterCategories { get; } = ["全部", "住宿费", "车辆费", "交通票据", "其他费用"];
     public string[] Scenarios { get; } = ["空列表", "处理中", "处理完成", "追加模式", "导出成功"];
     public int[] Years { get; } = Enumerable.Range(DateTime.Today.Year - 5, 11).ToArray();
     public int[] Months { get; } = Enumerable.Range(1, 12).ToArray();
@@ -25,7 +28,12 @@ public sealed partial class MainViewModel : ObservableObject
     public int Year { get => _year; set { if (CanChangeMonth && Set(ref _year, value)) { if(!IsDemo)Revalidate(); Refresh(); } } }
     public int Month { get => _month; set { if (CanChangeMonth && Set(ref _month, value)) { if(!IsDemo)Revalidate(); Refresh(); } } }
     private string _category = "全部";
-    public string Category { get => _category; set { if (Set(ref _category, value)) { VisibleInvoices.Refresh(); VisibleNoInvoicePayments?.Refresh(); Notify(nameof(VisibleCountText)); } } }
+    // 有票页签的费用类别筛选值（替票不按类别筛，但共用此属性以保留有票切回时的选择）；
+    // 无票列表不再用它筛选（改用独立的 NoInvoiceCategory），故 setter 只刷新发票可见集合。
+    public string Category { get => _category; set { if (Set(ref _category, value)) { VisibleInvoices.Refresh(); Notify(nameof(VisibleCountText)); } } }
+    // 无票页签独立的费用类别筛选值：与有票 Category 隔离，切页签互不串台；仅刷新无票可见集合
+    private string _noInvoiceCategory = "全部";
+    public string NoInvoiceCategory { get => _noInvoiceCategory; set { if (Set(ref _noInvoiceCategory, value)) { VisibleNoInvoicePayments?.Refresh(); } } }
     private string _scenario = "处理完成";
     public string Scenario { get => _scenario; set { if (Set(ref _scenario, value)) LoadScenario(value); } }
     private InvoiceRow? _selected;

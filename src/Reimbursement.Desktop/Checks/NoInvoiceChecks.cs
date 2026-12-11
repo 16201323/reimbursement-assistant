@@ -39,7 +39,9 @@ internal static class NoInvoiceChecks
             Expect(vm.IsNoInvoiceEmpty && vm.NoInvoiceTotalCount == 0 && vm.IncludedNoInvoiceCount == 0, "空态统计错误");
             Expect(!vm.HasNoInvoiceSelected && !vm.CanExport, "空态不应有选中或允许导出");
             Expect(vm.ImportButtonText == "导入截图" && vm.ListTitle == "无票报销", "页签字样错误");
-            Expect(!vm.ShowCategoryFilter, "无票页签不应显示发票类别筛选");
+            // 无票页签显示独立的费用类别筛选（ShowNoInvoiceCategoryFilter），而不是有票侧的发票类别筛选（ShowCategoryFilter）
+            Expect(!vm.ShowCategoryFilter, "无票页签不应显示有票侧的发票类别筛选");
+            Expect(vm.ShowNoInvoiceCategoryFilter, "无票页签应显示费用类别筛选");
         });
 
         Check("未纳入无票不计入合计、不进入导出集合、不可导出", () =>
@@ -137,15 +139,36 @@ internal static class NoInvoiceChecks
             Expect(vm.NoInvoiceTotalCount == 0 && vm.IncludedNoInvoiceCount == 0, "空态命令改变了状态");
         });
 
-        Check("有票页签的类别筛选不串台滤光无票行", () =>
+        Check("有票页签的类别筛选不串台滤光无票行（两页签筛选值相互独立）", () =>
         {
             var vm = create();
             vm.NoInvoicePayments.Add(Row(10, true, "交通票据"));
             vm.NoInvoicePayments.Add(Row(20, true, "住宿费"));
             vm.ActivePurpose = InvoicePurposes.Monthly; vm.Category = "住宿费"; // 有票页签设筛选
-            vm.ActivePurpose = InvoicePurposes.NoInvoice;                      // 切无票应重置为全部
-            Expect(vm.Category == "全部", "切无票未重置类别筛选");
+            vm.ActivePurpose = InvoicePurposes.NoInvoice;                      // 切无票：有票筛选保留，无票筛选复位为全部
+            Expect(vm.Category == "住宿费", "切无票不应重置有票类别筛选（独立不串台）");
+            Expect(vm.NoInvoiceCategory == "全部", "切无票无票筛选应复位为全部");
             Expect(vm.VisibleNoInvoicePayments.Cast<object>().Count() == 2, "有票筛选滤光了无票行");
+        });
+
+        Check("无票费用类别筛选：选某类别只显示该类别行，复位全部恢复，与有票筛选独立", () =>
+        {
+            var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            vm.NoInvoicePayments.Add(Row(10, true, "住宿费"));
+            vm.NoInvoicePayments.Add(Row(20, true, "车辆费"));
+            vm.NoInvoicePayments.Add(Row(30, true, "住宿费"));
+            Expect(vm.ShowNoInvoiceCategoryFilter, "无票页签应显示费用类别筛选");
+            Expect(vm.NoInvoiceCategory == "全部", "默认无票筛选应为全部");
+            Expect(vm.VisibleNoInvoicePayments.Cast<object>().Count() == 3, "默认全部应显示所有无票行");
+            vm.NoInvoiceCategory = "住宿费";
+            var visible = vm.VisibleNoInvoicePayments.Cast<NoInvoiceRow>().ToArray();
+            Expect(visible.Length == 2 && visible.All(r => r.Category == "住宿费"), "筛选住宿费应只显示住宿费行");
+            vm.NoInvoiceCategory = "全部";
+            Expect(vm.VisibleNoInvoicePayments.Cast<object>().Count() == 3, "复位全部应恢复显示所有行");
+            // 独立性：切到有票改 Category，不应串改无票筛选值
+            vm.ActivePurpose = InvoicePurposes.Monthly;
+            vm.Category = "车辆费";
+            Expect(vm.NoInvoiceCategory == "全部", "改有票类别不应串改无票筛选值");
         });
 
         Check("导出集合仅含已纳入记录", () =>
@@ -198,7 +221,7 @@ internal static class NoInvoiceChecks
             vm.ClearNoInvoiceCommand.Execute(null);      // 空集合取消
             vm.RemoveNoInvoiceCommand.Execute(null);     // 空选中删除
             Expect(vm.NoInvoiceTotalCount == 0 && vm.IncludedNoInvoiceCount == 0 && !vm.CanExport, "乱序后状态未收敛");
-            Expect(vm.Category == "全部", "乱序切换后类别筛选未重置");
+            Expect(vm.NoInvoiceCategory == "全部", "乱序切换后无票类别筛选未重置");
         });
 
         Check("确认前置：日期/类别/金额缺任一项即不可确认，齐全后方可确认", () =>
