@@ -29,7 +29,9 @@ public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs 
     string Office = "auto", List<Invoice>? Invoices = null, bool NewWorkbook = true,
     int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null, InvoiceManualEdit? ManualEdit = null, InvoiceCorrectionAudit? PreviousCorrection = null,
     bool ImagesOnly = false, string ExportMode = "all", List<NoInvoicePayment>? NoInvoicePayments = null);
-public record ImportProblem(string Origin, string Message, string? Path = null);
+// 异常级别：Warning=黄色警示（如被拦截的截图，员工可核对），Error=红色错误（如发票识别失败/文件异常）
+public enum ProblemSeverity { Warning, Error }
+public record ImportProblem(string Origin, string Message, string? Path = null, ProblemSeverity Severity = ProblemSeverity.Warning);
 public record FinanceInvoiceMetadata(string Number, string Seller, decimal? Amount);
 public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,

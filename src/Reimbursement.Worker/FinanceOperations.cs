@@ -110,7 +110,7 @@ internal static partial class WorkerOperations
                     // 独占锁则由 TryCopyResilient 给出明确“占用”提示，不再误报成“不是合法报销单”。
                     var dest = UniquePath(r.WorkDirectory, Path.GetFileName(entry.Path));
                     if (!TryCopyResilient(entry.Path, dest, out var copyReason))
-                    { errors.Add(new ImportProblem(entry.Origin, copyReason, entry.Path)); continue; }
+                    { errors.Add(new ImportProblem(entry.Origin, copyReason, entry.Path, ProblemSeverity.Error)); continue; }
                     if (!IsValidReimbursement(dest, out var reason))
                     {
                         try { File.Delete(dest); } catch { }
@@ -143,12 +143,12 @@ internal static partial class WorkerOperations
                             using (var input = reader.OpenEntryStream()) using (var output = File.Create(dest)) { input.CopyTo(output); }
                             queue.Enqueue((dest, entry.Origin + " → " + name, [.. entry.Sources, entry.Path], ancestors));
                         }
-                        catch (Exception ex) { errors.Add(new ImportProblem(entry.Origin + " → " + originalName, ex.Message, entry.Path)); }
+                        catch (Exception ex) { errors.Add(new ImportProblem(entry.Origin + " → " + originalName, ex.Message, entry.Path, ProblemSeverity.Error)); }
                     }
                 }
                 // 非 xlsx 且非压缩包的文件静默跳过（图片/Word 等无关文件属正常夹带）
             }
-            catch (Exception ex) { errors.Add(new ImportProblem(entry.Origin, ex.Message, entry.Path)); }
+            catch (Exception ex) { errors.Add(new ImportProblem(entry.Origin, ex.Message, entry.Path, ProblemSeverity.Error)); }
         }
         return new WorkerResult(Files: result, Errors: errors, Target: $"扫描到 {result.Count} 个合法报销单");
     }
@@ -214,7 +214,7 @@ internal static partial class WorkerOperations
                 var input = new InputPdf(inputs[i], Path.GetFileName(inputs[i]), Invoices.Hash(bytes));
                 invoices.Add(Invoices.Parse(input));
             }
-            catch (Exception ex) { errors.Add(new ImportProblem(Path.GetFileName(inputs[i]), ex.Message, inputs[i])); }
+            catch (Exception ex) { errors.Add(new ImportProblem(Path.GetFileName(inputs[i]), ex.Message, inputs[i], ProblemSeverity.Error)); }
         }
         return new WorkerResult(Invoices: invoices, Errors: errors, Target: $"成功 {invoices.Count} / 失败 {errors.Count}");
     }

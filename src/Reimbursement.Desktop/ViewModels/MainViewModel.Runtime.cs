@@ -226,24 +226,24 @@ public sealed partial class MainViewModel
                         Sha256=file.Sha256,StoredPath=dest,Origin=file.Origin,
                         Date=decision.Date??DateTime.MinValue,
                         Category=decision.Category??"",
-                        Amount=decision.Amount??0m,Confirmed=false
+                        Amount=decision.Amount??0m,
+                        // 备注（付款方留言等）既参与类别判断，也展示在备注列供核对
+                        Note=decision.Note??"",
+                        Confirmed=false
                     };
                     NoInvoicePayments.Add(row);added++;
                     if(SelectedNoInvoice==null)SelectedNoInvoice=row;
                 }
-                catch(Exception ex){Issues.Add(new(file.Origin,"截图读取失败："+UserMessage.From(ex),file.Path));LocalFiles.Log("无票截图导入失败",ex);}
+                catch(Exception ex){Issues.Add(new(file.Origin,"截图读取失败："+UserMessage.From(ex),file.Path,ProblemSeverity.Error));LocalFiles.Log("无票截图导入失败",ex);}
             }
-            // 提示文案：有拒绝 → 列可见名单；OCR 降级 → 说明未识别；否则原提示。
+            // 提示文案：被拦截清单已记入「读取与识别异常」弹框（黄色），底部 Notice 不再罗列文件名避免过长；
+            // OCR 降级 → 说明未识别；否则原提示。
             string notice;
             if(rejected>0)
             {
-                var rejectedNames=discovered.Where(f=>{gate.Decisions.TryGetValue(f.Path,out var d);return d is null||!d.Accepted;})
-                    .Select(f=>string.IsNullOrEmpty(f.Origin)?Path.GetFileName(f.Path):f.Origin)
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                var list=string.Join("、",rejectedNames);
                 notice=skipped>0
-                    ? $"已导入 {added} 张，跳过 {skipped} 张重复；自动排除 {rejected} 张非付款账单截图（{list}），详见「异常」列表。已自动识别的金额/日期请到右侧核对，点「确认」后才会计入合计与导出。"
-                    : $"已导入 {added} 张；自动排除 {rejected} 张非付款账单截图（{list}），详见「异常」列表。已自动识别的金额/日期请到右侧核对，点「确认」后才会计入合计与导出。";
+                    ? $"已导入 {added} 张，跳过 {skipped} 张重复；自动排除 {rejected} 张非账单图片，详见「读取与识别异常」。已自动识别的金额/日期请到右侧核对，点「确认」后才会计入合计与导出。"
+                    : $"已导入 {added} 张；自动排除 {rejected} 张非账单图片，详见「读取与识别异常」。已自动识别的金额/日期请到右侧核对，点「确认」后才会计入合计与导出。";
             }
             else if(!gate.EngineAvailable)
             {

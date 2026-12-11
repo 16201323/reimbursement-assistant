@@ -159,10 +159,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             Views.DialogTheme.Apply(_errorsWindow);
             var root=new DockPanel{Margin=new Thickness(20)};var list=new ListBox{ItemsSource=Model.Issues,Background=(System.Windows.Media.Brush)FindResource("SurfaceBrush"),Foreground=(System.Windows.Media.Brush)FindResource("InkBrush")};
             if(Model.Issues.Count==0)list.ItemsSource=new[]{new ImportProblem("暂无读取与识别错误","重复或非本月发票可在列表中点击查看原因。",null)};
+            // 按 Severity 着色：Warning（被拦截图等）=黄色系，Error（识别失败/文件异常）=红色系
+            var itemStyle=new Style(typeof(TextBlock));
+            var warnTrigger=new System.Windows.DataTrigger{Binding=new System.Windows.Data.Binding(nameof(ImportProblem.Severity)),Value=ProblemSeverity.Warning};
+            warnTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty,new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED,0xC3,0x89))));
+            var errTrigger=new System.Windows.DataTrigger{Binding=new System.Windows.Data.Binding(nameof(ImportProblem.Severity)),Value=ProblemSeverity.Error};
+            errTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty,new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF,0x7A,0x7A))));
+            itemStyle.Triggers.Add(warnTrigger);itemStyle.Triggers.Add(errTrigger);
             var template=new DataTemplate(typeof(ImportProblem));var panel=new FrameworkElementFactory(typeof(StackPanel));
             foreach(var property in new[]{nameof(ImportProblem.Origin),nameof(ImportProblem.Message),nameof(ImportProblem.Path)})
             {
-                var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(property));text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);text.SetValue(TextBlock.MarginProperty,new Thickness(0,3,0,3));panel.AppendChild(text);
+                var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(property));text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);text.SetValue(TextBlock.MarginProperty,new Thickness(0,3,0,3));text.SetValue(FrameworkElement.StyleProperty,itemStyle);panel.AppendChild(text);
             }
             template.VisualTree=panel;list.ItemTemplate=template;
             var actions=new WrapPanel();DockPanel.SetDock(actions,Dock.Bottom);

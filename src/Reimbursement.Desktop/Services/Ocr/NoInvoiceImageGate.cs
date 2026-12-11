@@ -17,7 +17,7 @@ internal sealed class NoInvoiceImageGate
     private readonly Lazy<OcrEngine?> _engine = new(() => OcrEngine.TryCreateFromUserProfileLanguages());
 
     /// <summary>单张图的判定结果。Accepted=false 时 Reason 给出拒绝原因；Date/Amount/Category 仅在 Accepted 时有意义。</summary>
-    public sealed record ImageDecision(bool Accepted, string? Reason, DateTime? Date, decimal? Amount, string Category);
+    public sealed record ImageDecision(bool Accepted, string? Reason, DateTime? Date, decimal? Amount, string Category, string Note);
 
     /// <param name="Decisions">key=图片路径（忽略大小写）</param>
     public sealed record GateResult(Dictionary<string, ImageDecision> Decisions, bool EngineAvailable, string? Notice);
@@ -38,7 +38,7 @@ internal sealed class NoInvoiceImageGate
             cancel.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             {
-                decisions[path] = new ImageDecision(false, "文件不存在或不可读取", null, null, "");
+                decisions[path] = new ImageDecision(false, "文件不存在或不可读取", null, null, "", "");
                 continue;
             }
 
@@ -50,12 +50,12 @@ internal sealed class NoInvoiceImageGate
             var (accepted, reason) = PaymentBillClassifier.Classify(text);
             if (!accepted)
             {
-                decisions[path] = new ImageDecision(false, reason, null, null, "");
+                decisions[path] = new ImageDecision(false, reason, null, null, "", "");
                 continue;
             }
 
             var ext = PaymentInfoExtractor.Extract(text);
-            decisions[path] = new ImageDecision(true, null, ext.Date, ext.Amount, ext.Category);
+            decisions[path] = new ImageDecision(true, null, ext.Date, ext.Amount, ext.Category, ext.Note);
         }
 
         return new GateResult(decisions, true, null);

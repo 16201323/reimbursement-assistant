@@ -6,7 +6,7 @@ namespace Reimbursement.Desktop.Checks;
 
 /// <summary>
 /// 无票导入白名单闸门 + OCR 字段提取：自检覆盖
-/// 1) PaymentBillClassifier（白名单纯函数，离线确定）——只有「支付时间/账单详情/商户全称/收款方全称」命中才放行；
+/// 1) PaymentBillClassifier（纯函数，离线确定）——黑名单拦截 + 降级放行：仅发票/客票、账单列表信号拦截，其余放行；
 /// 2) PaymentInfoExtractor（解析纯函数，离线确定）——日期/金额/类别，夹具为探针抓到的真实 OCR 文本；
 /// 3) NoInvoiceImageGate 防御性：空输入/坏路径不崩；
 /// 4) （可选）真实样本回归：本机存在「微信支付宝无票截图」样本且 OCR 可用时，断言 3 张全部放行且金额/日期有效；
@@ -22,8 +22,13 @@ internal static class OcrFilterChecks
         "08：44@小程序服务当前状态支付时间囗囗收单机构支付方式交易单号商户单号交易服务*4515G5G喜欢拼多多£等539万+人喜欢拼着买才便宜〉．交易详情一28·96拼多多支付成功2026年12月10日20：40：37商户单号XP21261210201013426025510012财付通支付科技有限公司建设银行储蓄卡（9949）4500000624202612103391523259XP21261210201013426025510012";
     private const string FxWechatShop40 =
         "08：44当前状态支付时间兮囗囗商户全称收单机构支付方式交易单号商户单号账单服务*9055G|5G全部账单@囫家柬付蒲妈妈安徽合肥瑶海万达店一9·90支付成功2026年12月5日14：52：49支付一安徽合肥一瑶海万达店合肥市瑶海区氵函娟零食店（个体工商易宝支付有限公司建设银行储蓄卡（9949）4200003275202612055787619783可在支持的商户扫码退款5866851177261205O对订单有疑惑鬥在此商户的交易发起群收款@申请电子凭证";
-    // 美团账单列表条目（非账单详情页）：无「支付时间」等强信号，应被拦截。
+    // 美团账单列表条目片段（无「全部账单」等强列表信号）：策略 B 下降级放行，由人工核对。
     private const string FxMeituanList = "美团美团《11月1日18：30一157．00";
+    // 真实 OCR compact 文本（本机探针抓取，禁止手编替换）：微信转账详情页，时间字段是「转账时间」而非「支付时间」。
+    private const string FxWechatTransfer20 =
+        "17：46账单扫二维码付款一给当前状态收款方备注付款方留支付方式转账时间转账单号账单服务5G到湛丶公子一300．00支付成功二维码收款淮北到周囗顺风车费用农业银行储蓄卡（5371）2026年11月9日17：14：2610001073012026110901692742370640O对订单有疑惑@申请电子凭证收款方服务囤收款方名片发起群收款与查看往来交易";
+    private const string FxWechatTransfer52 =
+        "当前状态收款方备注付款方留言支付方式转账时间转账单号扫二维码付款一给全国接单一700．00支付成功二维码收款潍坊卸车费农业银行储蓄卡（5371）2026年11月20日11：12：2710001073012026112001073560232589";
 
     public static async Task<(int Failures, string Text)> RunAsync(bool capture)
     {
@@ -41,17 +46,24 @@ internal static class OcrFilterChecks
         }
         void Expect(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
 
-        // ========== 1) PaymentBillClassifier：白名单闸门（纯函数、离线） ==========
-        Check("空/空白文本：拒绝且原因为「无法识别截图内容」", () =>
+        // ========== 1) PaymentBillClassifier：黑名单拦截 + 降级放行（纯函数、离线） ==========
+        Check("空/空白文本：降级放行（不拦截，由用户手动核对）", () =>
         {
-            Expect(!PaymentBillClassifier.Classify(null).Accepted, "null 未拒绝");
-            Expect(PaymentBillClassifier.Classify(null).Reason == "无法识别截图内容", "null 原因不对");
-            Expect(!PaymentBillClassifier.Classify("   ").Accepted, "空白未拒绝");
+            Expect(PaymentBillClassifier.Classify(null).Accepted, "null 应降级放行");
+            Expect(PaymentBillClassifier.Classify(null).Reason is null, "null 放行时 Reason 应为 null");
+            Expect(PaymentBillClassifier.Classify("   ").Accepted, "空白应降级放行");
         });
 
-        Check("命中任一账单详情信号即放行（Reason 为 null）", () =>
+        Check("未命中任何强信号的普通文本也降级放行（避免拦死正常账单）", () =>
         {
-            foreach (var sig in new[] { "支付时间", "账单详情", "商户全称", "收款方全称" })
+            var r = PaymentBillClassifier.Classify("这是一段没有支付时间也没有发票字样的文字");
+            Expect(r.Accepted, "普通文本应降级放行");
+            Expect(r.Reason is null, "降级放行时 Reason 应为 null");
+        });
+
+        Check("命中任一账单详情强信号即放行（Reason 为 null）", () =>
+        {
+            foreach (var sig in new[] { "支付时间", "账单详情", "商户全称", "收款方全称", "转账时间", "交易时间" })
             {
                 var r = PaymentBillClassifier.Classify($"这是一段含 {sig} 的账单文字");
                 Expect(r.Accepted, $"信号 {sig} 未放行");
@@ -75,14 +87,27 @@ internal static class OcrFilterChecks
             }
         });
 
-        Check("真实夹具：3 张付款账单全部放行，美团列表条目被拦截", () =>
+        Check("真实夹具：3 张付款账单全部放行", () =>
         {
             Expect(PaymentBillClassifier.Classify(FxAlipay38).Accepted, "支付宝账单38 未放行");
             Expect(PaymentBillClassifier.Classify(FxWechatPdd39).Accepted, "微信拼多多账单39 未放行");
             Expect(PaymentBillClassifier.Classify(FxWechatShop40).Accepted, "微信零食账单40 未放行");
+        });
+
+        Check("命中列表信号的账单列表/交易记录被拦截（黄色警示，不含「全部账单」以免误伤详情页）", () =>
+        {
+            foreach (var lst in new[] { "交易列表", "账单列表", "账单明细" })
+            {
+                var r = PaymentBillClassifier.Classify($"这是一段含 {lst} 的列表文字 一12．30");
+                Expect(!r.Accepted, $"列表信号 {lst} 未被拦截");
+            }
+        });
+
+        Check("无明确列表信号的美团列表条目降级放行（人工核对兜底，不拦死）", () =>
+        {
+            // FxMeituanList 是简短片段，不含「全部账单」等强列表信号 → 策略 B 下降级放行，由人工核对
             var meituan = PaymentBillClassifier.Classify(FxMeituanList);
-            Expect(!meituan.Accepted, "美团列表条目被误放行");
-            Expect(meituan.Reason == "非微信/支付宝付款账单截图", $"美团条目原因应为非账单截图，实际：{meituan.Reason}");
+            Expect(meituan.Accepted, "无强列表信号的条目应降级放行");
         });
 
         // ========== 2) PaymentInfoExtractor：字段提取（纯函数、离线） ==========
@@ -140,6 +165,40 @@ internal static class OcrFilterChecks
         Check("类别：未命中关键词默认不选（图38 无商户关键词 → 空串）", () =>
         {
             Expect(PaymentInfoExtractor.Extract(FxAlipay38).Category == "", "未命中关键词时类别应为空串（默认不选）");
+        });
+
+        Check("备注（付款方留言/备注）参与类别判断并透传 Note：顺风车→交通票据、卸车→其他费用", () =>
+        {
+            // 模拟 image20：微信转账详情，金额在前、留言在中、转账时间在后
+            var e1 = PaymentInfoExtractor.Extract("一300．00 付款方留言 淮北到周口顺风车费用 转账时间 2026年11月9日");
+            Expect(e1.Amount == 300.00m, $"金额应为 300.00，实际：{e1.Amount}");
+            Expect(e1.Date == new DateTime(2026, 11, 9), $"日期应为 2026-11-09，实际：{e1.Date}");
+            Expect(e1.Category == "交通票据", $"顺风车备注应判交通票据，实际：{e1.Category}");
+            Expect(e1.Note == "淮北到周口顺风车费用", $"备注提取不对，实际：{e1.Note}");
+            // 模拟 image52：备注「潍坊卸车费」
+            var e2 = PaymentInfoExtractor.Extract("一700．00 付款方备注 潍坊卸车费 转账时间 2026年11月20日");
+            Expect(e2.Amount == 700.00m, $"金额应为 700.00，实际：{e2.Amount}");
+            Expect(e2.Date == new DateTime(2026, 11, 20), $"日期应为 2026-11-20，实际：{e2.Date}");
+            Expect(e2.Category == "其他费用", $"卸车备注应判其他费用，实际：{e2.Category}");
+            Expect(e2.Note == "潍坊卸车费", $"备注提取不对，实际：{e2.Note}");
+        });
+
+        Check("真实 OCR 夹具 image20：微信转账详情（转账时间）放行，金额300/日期2026-11-09/顺风车→交通票据", () =>
+        {
+            Expect(PaymentBillClassifier.Classify(FxWechatTransfer20).Accepted, "image20 应放行（不在黑名单）");
+            var e = PaymentInfoExtractor.Extract(FxWechatTransfer20);
+            Expect(e.Amount == 300.00m, $"金额应为 300.00，实际：{e.Amount}");
+            Expect(e.Date == new DateTime(2026, 11, 9), $"日期应为 2026-11-09，实际：{e.Date}");
+            Expect(e.Category == "交通票据", $"顺风车应判交通票据，实际：{e.Category}");
+        });
+
+        Check("真实 OCR 夹具 image52：微信转账详情放行，金额700/日期2026-11-20/卸车→其他费用", () =>
+        {
+            Expect(PaymentBillClassifier.Classify(FxWechatTransfer52).Accepted, "image52 应放行（不在黑名单）");
+            var e = PaymentInfoExtractor.Extract(FxWechatTransfer52);
+            Expect(e.Amount == 700.00m, $"金额应为 700.00，实际：{e.Amount}");
+            Expect(e.Date == new DateTime(2026, 11, 20), $"日期应为 2026-11-20，实际：{e.Date}");
+            Expect(e.Category == "其他费用", $"卸车应判其他费用，实际：{e.Category}");
         });
 
         Check("日期优先取「支付时间」之后出现的那一个", () =>
