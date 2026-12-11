@@ -49,6 +49,19 @@ public static class ProblemSeverityRules
     }
 }
 public record FinanceInvoiceMetadata(string Number, string Seller, decimal? Amount);
+// 财务报销单金额重算汇总（finance-summarize）：金额全部来自票面/JSON 重算，不读 xlsx 单元格填报值；
+// 单元格值仅用于 Discrepancies 差异对比（防篡改），截图 hash 不一致记入 ScreenshotIssues。
+//   InvoicedAmount   = 已开票 sheet 总计行以上正常发票 PDF 票面金额合计（Kind=Invoice）
+//   SubstituteAmount = 已开票 sheet 总计行以下替票 PDF 票面金额合计（Kind=Substitute）
+//   NoInvoiceAmount  = 未开票 sheet CW_NOPAY JSON 中 Confirmed 记录金额合计
+//   VoidSubstitute   = 替票超出无票的作废额 = AmountMath.VoidSubstitute(Substitute, NoInvoice)
+//   TotalPayable     = 总应付 = AmountMath.TotalPayable(Invoiced, NoInvoice)（替票只 redistributes 不改变总额）
+public record FinanceSummary(
+    decimal InvoicedAmount, decimal SubstituteAmount, decimal NoInvoiceAmount,
+    decimal VoidSubstitute, decimal TotalPayable,
+    List<FinanceDiscrepancy> Discrepancies, List<string> ScreenshotIssues);
+// 单元格填报值与票面/JSON 重算值的差异（超 1 分即记）；Field 为单元格标签（如「新开票」「应付款」）
+public record FinanceDiscrepancy(string Field, decimal CellValue, decimal RecognizedValue, decimal Diff);
 // 财务发现文件的形态分类（DiscoveredFile.Kind 取值）：
 //   Invoice    = 已开票 sheet 总计行及以上的正常发票 PDF；
 //   Substitute = 已开票 sheet 总计行以下的替票 PDF；
@@ -63,7 +76,7 @@ public static class FinanceFileKinds
 public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null, string Kind = "", bool HasInvoiced = false, bool HasNoInvoice = false);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
     string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null, InvoiceDraft? Draft = null,
-    List<NoInvoicePayment>? NoInvoicePayments = null);
+    List<NoInvoicePayment>? NoInvoicePayments = null, FinanceSummary? Summary = null);
 public static class ConsumptionTypes
 {
     public static string Canonical(string subtype) => subtype switch { "酒类购货" => "其他商品或服务", "铁路乘车" => "铁路", _ => subtype };

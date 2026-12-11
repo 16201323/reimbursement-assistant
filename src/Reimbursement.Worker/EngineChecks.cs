@@ -263,6 +263,28 @@ internal static class EngineChecks
                             decimal noInvoicePayable = Amt(cNoAll, "F" + (tr + 2));
                             SelfTests.Assert(BusinessRules.MoneyEquals(invoicedPayable + noInvoicePayable, 220m + 100m), "all：有票应付+无票应付=总应付(有票+无票)"); protoPassed++;
                         }
+                        // ===== Task 3：finance-summarize 金额重算 + 截图校验 + 差异对比（targetAll 差异样本）=====
+                        // 金额口径：全部来自票面（Invoices.Parse）/ CW_NOPAY JSON，不读 xlsx 单元格；单元格仅用于差异对比。
+                        // pdfA 票面 220==构造值，pdfB 票面 1147≠构造值 150 → targetAll 天然是「票面≠单元格」差异样本。
+                        if (File.Exists(targetAll))
+                        {
+                            var sumAll = WorkerOperations.Run(new WorkerRequest("finance-summarize", request.WorkDirectory, File: targetAll));
+                            SelfTests.Assert(string.IsNullOrEmpty(sumAll.Error) && sumAll.Summary is not null, "finance-summarize(all)：返回 Summary 无错误（err=" + (sumAll.Error ?? "") + "）"); protoPassed++;
+                            if (sumAll.Summary is not null)
+                            {
+                                var s = sumAll.Summary;
+                                var expInv = Invoices.Parse(new InputPdf(pdfA, "o1", Invoices.Hash(File.ReadAllBytes(pdfA)))).Amount;
+                                var expSub = Invoices.Parse(new InputPdf(pdfB, "o2", Invoices.Hash(File.ReadAllBytes(pdfB)))).Amount;
+                                const decimal expNo = 100m; // noList：60+40
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.InvoicedAmount, expInv), "summarize(all)：正常票合计(票面) 预期=" + expInv + " 实际=" + s.InvoicedAmount); protoPassed++;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.SubstituteAmount, expSub), "summarize(all)：替票合计(票面) 预期=" + expSub + " 实际=" + s.SubstituteAmount); protoPassed++;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.NoInvoiceAmount, expNo), "summarize(all)：无票合计 预期=100 实际=" + s.NoInvoiceAmount); protoPassed++;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.VoidSubstitute, AmountMath.VoidSubstitute(expSub, expNo)), "summarize(all)：作废替票口径 实际=" + s.VoidSubstitute); protoPassed++;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.TotalPayable, AmountMath.TotalPayable(expInv, expNo)), "summarize(all)：总应付口径 实际=" + s.TotalPayable); protoPassed++;
+                                SelfTests.Assert(s.ScreenshotIssues.Count == 0, "summarize(all)：截图 hash 与 meta 一致 实际=" + s.ScreenshotIssues.Count); protoPassed++;
+                                SelfTests.Assert(s.Discrepancies.Count > 0, "summarize(all)：票面≠单元格时抓到差异 实际=" + s.Discrepancies.Count); protoPassed++;
+                            }
+                        }
                         // Task 6 Step 2：Excel 交叉另存后回读——验证 CW_NOPAY 元数据与 OLE 图片在 Excel 重存后不丢
                         // （本机无 WPS，Review Focus 2 的 WPS 路径需手动验证；Excel 路径必须自动通过）
                         var targetCross = Path.Combine(request.WorkDirectory, "proto-uninvoiced-resaved.xlsx");
@@ -310,6 +332,22 @@ internal static class EngineChecks
                             var shotMeta = WorkbookPackage.ReadNoInvoiceMeta(WorkbookPackage.Read(noOnlyTarget));
                             var metaShas = shotMeta?.Select(m => m.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new();
                             SelfTests.Assert(metaShas.Count == 2 && shots.All(s => metaShas.Contains(s.Sha256)), "finance-extract：截图 Sha256 与 CW_NOPAY 记录一致"); protoPassed++;
+                        }
+                        // Task 3：纯无票单（proto-noonly）summarize——金额全来自 CW_NOPAY JSON，单元格与 JSON 一致应无差异
+                        if (File.Exists(noOnlyTarget))
+                        {
+                            var sumNo = WorkerOperations.Run(new WorkerRequest("finance-summarize", request.WorkDirectory, File: noOnlyTarget));
+                            SelfTests.Assert(string.IsNullOrEmpty(sumNo.Error) && sumNo.Summary is not null, "finance-summarize(noonly)：返回 Summary 无错误（err=" + (sumNo.Error ?? "") + "）"); protoPassed++;
+                            if (sumNo.Summary is not null)
+                            {
+                                var s = sumNo.Summary;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.InvoicedAmount, 0m), "summarize(noonly)：无 PDF 正常票=0 实际=" + s.InvoicedAmount); protoPassed++;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.SubstituteAmount, 0m), "summarize(noonly)：无 PDF 替票=0 实际=" + s.SubstituteAmount); protoPassed++;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.NoInvoiceAmount, 100m), "summarize(noonly)：无票合计=100 实际=" + s.NoInvoiceAmount); protoPassed++;
+                                SelfTests.Assert(BusinessRules.MoneyEquals(s.TotalPayable, 100m), "summarize(noonly)：总应付=100 实际=" + s.TotalPayable); protoPassed++;
+                                SelfTests.Assert(s.ScreenshotIssues.Count == 0, "summarize(noonly)：截图 hash 一致 实际=" + s.ScreenshotIssues.Count); protoPassed++;
+                                SelfTests.Assert(s.Discrepancies.Count == 0, "summarize(noonly)：单元格与 JSON 一致无差异 实际=" + s.Discrepancies.Count); protoPassed++;
+                            }
                         }
                     }
                 }

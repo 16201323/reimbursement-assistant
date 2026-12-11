@@ -239,6 +239,80 @@ internal static partial class WorkerOperations
         return new WorkerResult(Files: files, Target: $"提取 {files.Count} 项明细");
     }
 
+    // ===== finance-summarize：金额重算 + 差异对比 + 截图校验 =====
+    // 防篡改核心：金额全部来自票面（Invoices.Parse 读 PDF）与 CW_NOPAY JSON，绝不读 xlsx 单元格填报值；
+    // 单元格值仅用于 Discrepancies 差异对比（用户篡改单元格金额时被抓出）。
+    // 单张发票识别失败、单元格定位失败均不阻断汇总（失败的票不计入、读不到的单元格跳过）。
+    private static WorkerResult FinanceSummarize(WorkerRequest r)
+    {
+        var file = r.File ?? throw new InvalidDataException("未指定报销单文件");
+        var p = WorkbookPackage.Read(file);
+        // 1. 复用 finance-extract：一次性拿到分类后的 PDF（Invoice/Substitute）与截图（Shot 带 Sha256），
+        //    避免重复解析 xlsx。extract 把 PDF/截图写到 WorkDirectory 临时目录，Files 携带路径+hash+位置+Kind。
+        var ext = FinanceExtract(new WorkerRequest("finance-extract", r.WorkDirectory) { File = file });
+        var files = ext.Files ?? new();
+        // 2-3. 票面金额合计：按 Kind 分类，Invoices.Parse 读 PDF 票面；单张识别失败 catch 跳过（不用单元格兜底）
+        decimal invoiced = 0m, substitute = 0m;
+        foreach (var f in files)
+        {
+            if (f.Kind != FinanceFileKinds.Invoice && f.Kind != FinanceFileKinds.Substitute) continue;
+            try
+            {
+                var inv = Invoices.Parse(new InputPdf(f.Path, f.Origin, f.Sha256));
+                if (f.Kind == FinanceFileKinds.Invoice) invoiced += inv.Amount; else substitute += inv.Amount;
+            }
+            catch { /* 识别失败的发票不计入金额（防篡改：不能用单元格值回填） */ }
+        }
+        // 4. 无票合计：读未开票 sheet 的 CW_NOPAY JSON，仅 Confirmed 记录计入（与导出/汇总口径一致）
+        var meta = WorkbookPackage.ReadNoInvoiceMeta(p);
+        decimal noInvoice = meta?.Where(m => m.Confirmed).Sum(m => m.Amount) ?? 0m;
+        // 5. 截图校验：meta 记录的每张截图 Sha256 必须在实际提取的截图里存在；缺失/被替换记入 ScreenshotIssues
+        var shotHashes = files.Where(f => f.Kind == FinanceFileKinds.Shot).Select(f => f.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var screenshotIssues = new List<string>();
+        if (meta is not null)
+            foreach (var m in meta)
+                if (!string.IsNullOrEmpty(m.Sha256) && !shotHashes.Contains(m.Sha256))
+                    screenshotIssues.Add($"截图缺失或被篡改：{m.Origin}（记录 Sha256={m.Sha256}）");
+        // 6. 金额口径组合（AmountMath 纯函数，与导出端 Office.cs 写入公式一致）
+        decimal voidSub = AmountMath.VoidSubstitute(substitute, noInvoice);
+        decimal total = AmountMath.TotalPayable(invoiced, noInvoice);
+        // 7. 差异对比：扫 E 列标签 → 取同行 F 列填报值，与重算值精确比较（MoneyEquals，超 1 分即差异）。
+        //    单元格定位失败/空值跳过该项，不报错。已开票与未开票分别在各自 sheet 内匹配。
+        var discrepancies = new List<FinanceDiscrepancy>();
+        void CheckCell(Dictionary<string, string> cells, string label, decimal recognized)
+        {
+            foreach (var kv in cells)
+            {
+                // key 形如 "E32"（列字母+行号）；只看 E 列标签，精确等于 label（避免「新开票」误匹配「新开票可付金额」）
+                if (!kv.Key.StartsWith("E", StringComparison.OrdinalIgnoreCase)) continue;
+                if ((kv.Value ?? "").Trim() != label) continue;
+                var fKey = "F" + kv.Key[1..];
+                if (decimal.TryParse(cells.GetValueOrDefault(fKey, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var cellVal)
+                    && !BusinessRules.MoneyEquals(cellVal, recognized))
+                    discrepancies.Add(new FinanceDiscrepancy(label, cellVal, recognized, cellVal - recognized));
+                return; // 命中第一个精确匹配标签即返回
+            }
+        }
+        var invSheet = WorkbookPackage.TrySheetPart(p, "已开票");
+        if (invSheet is not null)
+        {
+            var cInv = WorkbookPackage.Cells(p, invSheet);
+            CheckCell(cInv, "总计", invoiced);                                  // 正常发票合计
+            CheckCell(cInv, "新开票", substitute);                               // 替票合计
+            CheckCell(cInv, "应付款", AmountMath.InvoicedPayable(invoiced, substitute, noInvoice)); // 有票应付
+        }
+        var noSheet = WorkbookPackage.TrySheetPart(p, "未开票");
+        if (noSheet is not null)
+        {
+            var cNo = WorkbookPackage.Cells(p, noSheet);
+            CheckCell(cNo, "总计", noInvoice);                                   // 无票合计
+            CheckCell(cNo, "应付款", AmountMath.NoInvoicePayable(substitute, noInvoice)); // 无票应付
+        }
+        // 8. 返回汇总；Target 给出人读摘要
+        var summary = new FinanceSummary(invoiced, substitute, noInvoice, voidSub, total, discrepancies, screenshotIssues);
+        return new WorkerResult(Summary: summary, Target: $"汇总：总应付 {total:N2}，差异 {discrepancies.Count} 项，截图异常 {screenshotIssues.Count} 项");
+    }
+
     // ===== finance-recognize：批量识别 PDF =====
     // Inputs：PDF 路径列表；每张独立识别，成功加入 Invoices，失败记入 Errors（含原因），不中断整批。
     // 失败票在 UI 中只显示不可修改、标注原因、可预览（PDF 原件仍在）。

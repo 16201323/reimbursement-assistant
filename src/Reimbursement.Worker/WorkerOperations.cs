@@ -23,6 +23,7 @@ internal static partial class WorkerOperations
         "finance-extract" => FinanceExtract(request),
         "finance-recognize" => FinanceRecognize(request),
         "finance-export" => FinanceExport(request),
+        "finance-summarize" => FinanceSummarize(request),
         _ => throw new InvalidDataException("未知处理任务")
     };
     private static WorkerResult ParseFile(WorkerRequest request)
