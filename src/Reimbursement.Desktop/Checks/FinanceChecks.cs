@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Reimbursement.Desktop.Services;
 using Reimbursement.Desktop.ViewModels;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Writer;
@@ -147,6 +148,31 @@ internal static class FinanceChecks
         if (!fvm5.ShowBothTabs) throw new InvalidOperationException("两者都有时应显示双页签");
         if (fvm5.Shots.Count != 1 || fvm5.Shots[0].Status != "截图异常" || !fvm5.Shots[0].IsSuspicious)
             throw new InvalidOperationException($"截图 hash 不匹配应标记截图异常：{fvm5.Shots[0].Status}");
+
+        // 4.3) Task 6：打印管线 CollectPrintPages 纯函数——页面数量、顺序、范围过滤、截图排版（不实际打印）
+        // 页数解析器用 fake，避免触碰真实 PDF；CollectPrintPages 只负责编排页面序列，不渲染、不打印
+        Func<string, int> fakePages = p => p == "pdfB" ? 2 : 1;
+        var t6pdfs = new List<string> { "pdfA", "pdfB" };
+        var t6shots = new List<string> { "s1", "s2", "s3" };
+        // 全部 + 单张一页：pdfA(1) + pdfB(2) + 3 截图 = 6 页，顺序 pdfA、pdfB×2、s1、s2、s3
+        var all = PrintService.CollectPrintPages(t6pdfs, t6shots, new PrintOptions(Range: PrintRange.All, ShotLayout: ShotLayout.SinglePerPage), fakePages);
+        if (all.Count != 6) throw new InvalidOperationException($"全部+单张一页应 6 页，实际 {all.Count}");
+        if (all[0].PdfPath != "pdfA" || all[0].PdfPage != 0 || all[1].PdfPath != "pdfB" || all[1].PdfPage != 0 || all[2].PdfPath != "pdfB" || all[2].PdfPage != 1)
+            throw new InvalidOperationException("发票页顺序或页号错误");
+        if (!all[3].IsImage || all[3].ImagePaths![0] != "s1" || all[5].ImagePaths![0] != "s3")
+            throw new InvalidOperationException("截图页顺序错误");
+        // 仅发票：3 页且不含截图
+        var inv = PrintService.CollectPrintPages(t6pdfs, t6shots, new PrintOptions(Range: PrintRange.InvoicesOnly), fakePages);
+        if (inv.Count != 3) throw new InvalidOperationException($"仅发票应 3 页，实际 {inv.Count}");
+        for (int i = 0; i < inv.Count; i++) if (inv[i].IsImage) throw new InvalidOperationException("仅发票范围不应含截图");
+        // 仅截图 + 两图一页：3 张 → 2 页（2 + 1）
+        var sh = PrintService.CollectPrintPages(t6pdfs, t6shots, new PrintOptions(Range: PrintRange.ShotsOnly, ShotLayout: ShotLayout.TwoPerPage), fakePages);
+        if (sh.Count != 2 || sh[0].ImagePaths!.Count != 2 || sh[1].ImagePaths!.Count != 1)
+            throw new InvalidOperationException($"两图一页应 2 页(2+1)，实际 {sh.Count}");
+        // 纯无票单（无 PDF）+ 全部：只输出截图 3 页
+        var noInv = PrintService.CollectPrintPages([], t6shots, new PrintOptions(), fakePages);
+        if (noInv.Count != 3) throw new InvalidOperationException($"纯无票全部应 3 页，实际 {noInv.Count}");
+        for (int i = 0; i < noInv.Count; i++) if (!noInv[i].IsImage) throw new InvalidOperationException("纯无票不应含发票页");
         if (capture)
         {
             var fvm = (FinanceViewModel)finance.DataContext;

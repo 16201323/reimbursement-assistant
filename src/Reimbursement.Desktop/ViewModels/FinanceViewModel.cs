@@ -426,14 +426,20 @@ public sealed class FinanceViewModel : ObservableObject
     public async Task PrintSelectedAsync()
     {
         if (IsBusy) return;
-        if (SelectedPdfPaths().Count == 0) { Notice = "请先勾选含发票 PDF 的报销单。"; return; }
+        // Task 6：纯无票单只有截图也应允许打印，故按「含任意提取文件」判断而非仅 PDF
+        if (!Reimbursements.Any(r => r.IsSelected && r.ExtractedPdfs is { Count: > 0 })) { Notice = "请先勾选含发票或截图的报销单。"; return; }
         PrintDialogRequested?.Invoke(Reimbursements.Where(r => r.IsSelected && r.CanOperate).ToList());
     }
-    // 窗口层在用户确认打印机 / 份数后调用：打印进度回写到状态栏。
-    public async Task RunPrintAsync(List<string> paths, string? printer, int copies)
+    // 兼容旧调用（仅发票 PDF）：转混合打印重载，截图列表为空、范围默认全部。
+    public Task RunPrintAsync(List<string> paths, string? printer, int copies)
+        => RunPrintAsync(paths, [], printer, new PrintOptions(Copies: copies));
+
+    // Task 6：发票 PDF + 无票截图混合打印，参数由 PrintOptions（范围/排版/方向/单双面/份数）控制；进度回写状态栏。
+    public async Task RunPrintAsync(List<string> pdfPaths, List<string> shotPaths, string? printer, PrintOptions options)
     {
-        if (IsBusy || paths.Count == 0) return;
-        Begin("打印发票");
+        pdfPaths ??= []; shotPaths ??= [];
+        if (IsBusy || (pdfPaths.Count == 0 && shotPaths.Count == 0)) return;
+        Begin("打印");
         var progress = new Progress<(int done, int total)>(p => Application.Current.Dispatcher.Invoke(() =>
         {
             Status = $"打印 {p.done}/{p.total}"; IsIndeterminate = false;
@@ -441,7 +447,7 @@ public sealed class FinanceViewModel : ObservableObject
         }));
         try
         {
-            var printedPages = await Task.Run(() => PrintService.PrintAsync(paths, printer, copies, progress, _operation!.Token), _operation!.Token);
+            var printedPages = await Task.Run(() => PrintService.PrintAsync(pdfPaths, shotPaths, printer, options, progress, _operation!.Token), _operation!.Token);
             Notice = $"已提交 {printedPages} 页到「{printer ?? "默认打印机"}」。";
             End("打印完成");
         }

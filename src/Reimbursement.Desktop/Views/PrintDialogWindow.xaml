@@ -1,12 +1,12 @@
 <ui:FluentWindow x:Class="Reimbursement.Desktop.Views.PrintDialogWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
- Title="打印发票" Width="460" Height="440" MinWidth="420" MinHeight="320" ResizeMode="NoResize"
+ Title="打印" Width="460" Height="520" MinWidth="420" MinHeight="360" ResizeMode="NoResize"
  WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True" WindowBackdropType="None"
  FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="14" Foreground="{StaticResource InkBrush}" Background="{StaticResource CanvasBrush}">
  <Grid Margin="20,14">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <StackPanel><TextBlock Text="打印发票" FontSize="20" FontWeight="SemiBold"/><ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="SummaryText" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"/></ScrollViewer></StackPanel>
+  <StackPanel><TextBlock Text="打印" FontSize="20" FontWeight="SemiBold"/><ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="SummaryText" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"/></ScrollViewer></StackPanel>
   <StackPanel Grid.Row="1" Margin="0,16,0,0">
    <TextBlock Text="打印机" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
    <ComboBox x:Name="PrinterBox" MinHeight="32"/>
@@ -14,6 +14,13 @@
   <StackPanel Grid.Row="2" Margin="0,14,0,0">
    <TextBlock Text="份数" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
    <TextBox x:Name="CopiesBox" Text="1" MinWidth="120" MaxLength="2" HorizontalAlignment="Left" PreviewTextInput="CopiesBox_PreviewTextInput"/>
+   <!-- Task 6：打印参数——范围 / 方向 / 截图排版 / 单双面；无截图时排版与「仅截图」范围由代码后置禁用 -->
+   <WrapPanel Margin="0,12,0,0">
+    <StackPanel Margin="0,0,12,8"><TextBlock Text="打印范围" Style="{StaticResource Caption}" Margin="0,0,0,3"/><ComboBox x:Name="RangeBox" MinWidth="110"/></StackPanel>
+    <StackPanel Margin="0,0,12,8"><TextBlock Text="方向" Style="{StaticResource Caption}" Margin="0,0,0,3"/><ComboBox x:Name="OrientationBox" MinWidth="90"/></StackPanel>
+    <StackPanel Margin="0,0,12,8"><TextBlock Text="截图排版" Style="{StaticResource Caption}" Margin="0,0,0,3"/><ComboBox x:Name="LayoutBox" MinWidth="100"/></StackPanel>
+    <CheckBox x:Name="DuplexBox" Content="双面打印" VerticalAlignment="Bottom" Margin="0,0,0,6"/>
+   </WrapPanel>
    <TextBlock x:Name="HintText" Style="{StaticResource Caption}" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"/>
   </StackPanel>
   <Grid Grid.Row="3" Margin="0,16,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
