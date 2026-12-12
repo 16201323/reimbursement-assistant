@@ -14,7 +14,7 @@ if($manifest.Channel -ne $Channel.ToLowerInvariant()){throw 'Release channel and
 $head=git -C $root rev-parse HEAD
 $notes=Join-Path $root ('docs/release-notes-'+$version+'.md')
 if(-not (Test-Path -LiteralPath $notes)){throw 'Release notes are missing.'}
-$arguments=@('release','create',('v'+$version),(Join-Path $directory ('ReimbursementAssistant-'+$version+'-win-x64.exe')),(Join-Path $directory 'SHA256SUMS.txt'),$manifestPath,'--repo',$config.UpdateRepository,'--target',$head,'--title',($version+' · '+$Channel),'--notes-file',$notes)
+$arguments=@('release','create',('v'+$version),(Join-Path $directory ('诚纬报销单批量代填助手-'+$version+'-win-x64.exe')),(Join-Path $directory 'SHA256SUMS.txt'),$manifestPath,'--repo',$config.UpdateRepository,'--target',$head,'--title',($version+' · '+$Channel),'--notes-file',$notes)
 if($Channel -eq 'Preview'){$arguments+='--prerelease'}else{$arguments+='--latest'}
 & $GhPath @arguments
 if($LASTEXITCODE -ne 0){throw 'GitHub publication failed; an existing tag is never overwritten automatically.'}
