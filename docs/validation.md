@@ -423,4 +423,4 @@ Release 构建通过，0 警告、0 错误。财务 Worker 定向复测 6 项通
 
 提交 `dbd59130334618cbc0d15ec2284fe2919a343e1c` 已推送至 `feature/finance-noinvoice-print`，GitHub Release `v0.3.2` 为 Latest Stable、非草稿、非预发布。全量自动化回归报告记录 510 项通过、0 项失败、2 项跳过；90 项人工验收、实体打印及真实新版航空票仍未完成。正式发布构建日志 `artifacts/logs/20261213-073748/publish.log` 有 1 条 `NETSDK1244` 兼容模式警告、未见错误。该稳定 EXE 81,154,818 字节，SHA-256 `B34CF2079A445DE9151230AE07A6F9C3BD1EE5D81802E455FE0D95BA53DB1035`。
 
-本地包名为 `诚纬报销单批量代填助手-0.3.2-win-x64.exe`。GitHub Releases 会规范化非 ASCII 资产文件名，远端实际文件名是 `-0.3.2-win-x64.exe`，资产显示标签设置为中文名。远端 digest、大小和本地 EXE 相符；SHA256SUMS 已用 UTF-8 发布并匹配远端文件名；签名更新清单指向实际下载 URL，RSA 验签通过。发布链接：https://github.com/16201323/reimbursement-assistant/releases/tag/v0.3.2 。发布后更新脚本以识别 GitHub 的规范化名称、修正标签和重签清单，已推送至发布分支后续提交。
+本地与远端 EXE 名称回退为 `ReimbursementAssistant-0.3.2-win-x64.exe`，版本内容及 EXE 字节不变。GitHub 资产名、SHA256SUMS 和签名更新清单下载 URL 已同步为 ASCII 名称；远端资产 digest 与本地文件一致，清单验签通过。发布链接：https://github.com/16201323/reimbursement-assistant/releases/tag/v0.3.2 。

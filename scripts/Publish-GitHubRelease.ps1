@@ -14,7 +14,8 @@ if($manifest.Channel -ne $Channel.ToLowerInvariant()){throw 'Release channel and
 $head=git -C $root rev-parse HEAD
 $notes=Join-Path $root ('docs/release-notes-'+$version+'.md')
 if(-not (Test-Path -LiteralPath $notes)){throw 'Release notes are missing.'}
-$arguments=@('release','create',('v'+$version),(Join-Path $directory ('诚纬报销单批量代填助手-'+$version+'-win-x64.exe')),(Join-Path $directory 'SHA256SUMS.txt'),$manifestPath,'--repo',$config.UpdateRepository,'--target',$head,'--title',($version+' · '+$Channel),'--notes-file',$notes)
+$assetName='ReimbursementAssistant-'+$version+'-win-x64.exe'
+$arguments=@('release','create',('v'+$version),(Join-Path $directory $assetName),(Join-Path $directory 'SHA256SUMS.txt'),$manifestPath,'--repo',$config.UpdateRepository,'--target',$head,'--title',($version+' · '+$Channel),'--notes-file',$notes)
 if($Channel -eq 'Preview'){$arguments+='--prerelease'}else{$arguments+='--latest'}
 & $GhPath @arguments
 if($LASTEXITCODE -ne 0){throw 'GitHub publication failed; an existing tag is never overwritten automatically.'}
@@ -22,7 +23,6 @@ $releaseData=& $GhPath api ('repos/'+$config.UpdateRepository+'/releases/tags/v'
 if($LASTEXITCODE -ne 0){throw 'Could not read the newly published GitHub release.'}
 $exeAsset=$releaseData.assets | Where-Object {$_.digest -eq ('sha256:'+$manifest.Sha256.ToLowerInvariant())} | Select-Object -First 1
 if(-not $exeAsset){throw 'Could not find the uploaded EXE by SHA-256.'}
-$assetName='诚纬报销单批量代填助手-'+$version+'-win-x64.exe'
 $labelJson=[System.Text.Json.JsonSerializer]::Serialize($assetName)
 $patchPath=Join-Path $env:TEMP ('release-asset-label-'+[guid]::NewGuid().ToString('N')+'.json')
 try {

@@ -17,9 +17,9 @@ $exe=Get-Item -LiteralPath (Join-Path $OutputDirectory 'Chengwei.Reimbursement.D
 $release=Join-Path $root ('artifacts/release/'+$channelId)
 New-Item -ItemType Directory -Path $release -Force | Out-Null
 $version=([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version | Where-Object {$_} | Select-Object -First 1
-$assetName='诚纬报销单批量代填助手-'+$version+'-win-x64.exe'
+$assetName='ReimbursementAssistant-'+$version+'-win-x64.exe'
 $asset=Join-Path $release $assetName
-$githubAssetName='-'+$version+'-win-x64.exe'
+$githubAssetName=$assetName
 Copy-Item -LiteralPath $exe.FullName -Destination $asset -Force
 $hash=(Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash
 $sumPath=Join-Path $release 'SHA256SUMS.txt'
