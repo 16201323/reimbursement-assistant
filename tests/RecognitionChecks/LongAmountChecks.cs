@@ -21,7 +21,7 @@ internal static class LongAmountChecks
                 catch
                 {
                     var page=RecognitionDocument.Read(path).Pages[0];
-                    var parsed=typeof(RecognitionInvoices).GetMethod("ParseGeneralPage",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.Invoke(null,[page,null]);
+                    var parsed=typeof(RecognitionInvoices).GetMethod("ParseGeneralPage",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.Invoke(null,[page,null,true]);
                     File.WriteAllText(Path.Combine(output,name+"-diagnostic.json"),JsonSerializer.Serialize(parsed));throw;
                 }
             });

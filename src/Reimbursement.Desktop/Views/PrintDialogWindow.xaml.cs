@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Controls;
 using Reimbursement.Desktop.Services;
 
 namespace Reimbursement.Desktop.Views;
@@ -22,11 +23,21 @@ public partial class PrintDialogWindow : Wpf.Ui.Controls.FluentWindow
         SummaryText.Text = summary;
         if (!string.IsNullOrEmpty(hint)) HintText.Text = hint;
 
-        // 填充参数下拉项（用字符串项，SelectedIndex 映射到对应枚举）
-        RangeBox.Items.Add("全部内容");
-        RangeBox.Items.Add("仅发票");
-        RangeBox.Items.Add("仅无票截图");
+        var ranges = new (PrintRange Range, string Caption)[]
+        {
+            (PrintRange.All, "全部凭证"),
+            (PrintRange.InvoicesOnly, "仅发票"),
+            (PrintRange.SubstitutesOnly, "仅替票"),
+            (PrintRange.ShotsOnly, "仅截图"),
+        };
+        foreach (var (range, caption) in ranges)
+        {
+            if (presetRange.HasValue && presetRange != range) continue;
+            if (!hasShots && range == PrintRange.ShotsOnly && !presetRange.HasValue) continue;
+            RangeBox.Items.Add(new ComboBoxItem { Content = caption, Tag = range });
+        }
         RangeBox.SelectedIndex = 0;
+        RangeBox.IsEnabled = !presetRange.HasValue;
         OrientationBox.Items.Add("自动");
         OrientationBox.Items.Add("纵向");
         OrientationBox.Items.Add("横向");
@@ -35,20 +46,23 @@ public partial class PrintDialogWindow : Wpf.Ui.Controls.FluentWindow
         LayoutBox.Items.Add("两张一页");
         LayoutBox.Items.Add("四张一页");
         LayoutBox.SelectedIndex = 0;
-        // 无截图且未预设「仅截图」时：移除「仅无票截图」范围项，并禁用排版控件（选了也无内容可打）
-        if (!hasShots && presetRange != PrintRange.ShotsOnly)
+        void RefreshShotLayout() => LayoutBox.IsEnabled = _hasShots && SelectedRange() is PrintRange.All or PrintRange.ShotsOnly;
+        RangeBox.SelectionChanged += (_, _) => RefreshShotLayout();
+        RefreshShotLayout();
+        PrinterBox.SelectionChanged+=(_,_)=>
         {
-            RangeBox.Items.RemoveAt(2);
-            LayoutBox.IsEnabled = false;
-        }
-        // 预设并锁定范围：批量打印按钮直选范围时，范围固定不可改
-        if (presetRange.HasValue)
-        {
-            RangeBox.SelectedIndex = presetRange.Value switch { PrintRange.All => 0, PrintRange.InvoicesOnly => 1, _ => 2 };
-            RangeBox.IsEnabled = false;
-            if (presetRange.Value != PrintRange.ShotsOnly) LayoutBox.IsEnabled = false;   // 不打截图时排版无意义
-        }
-
+            PaperBox.Items.Clear();DuplexBox.Items.Clear();
+            PaperBox.Items.Add("打印机默认");DuplexBox.Items.Add("单面");
+            PaperBox.SelectedIndex=DuplexBox.SelectedIndex=0;
+            try
+            {
+                var settings=new System.Drawing.Printing.PrinterSettings{PrinterName=PrinterBox.SelectedItem as string??""};
+                foreach(System.Drawing.Printing.PaperSize size in settings.PaperSizes)PaperBox.Items.Add(size.PaperName);
+                if(settings.CanDuplex){DuplexBox.Items.Add("双面 · 长边");DuplexBox.Items.Add("双面 · 短边");}
+                HintText.Text=(settings.CanDuplex?"":"此打印机不支持双面。")+"每份报销单另起一张纸。取消不会撤回已提交的页面。";
+            }
+            catch(Exception){HintText.Text="无法读取驱动能力，可使用默认纸张单面打印。";}
+        };
         var printers = PrintService.GetPrinters();
         foreach (var p in printers) PrinterBox.Items.Add(p);
         var def = PrintService.DefaultPrinter();
@@ -63,16 +77,18 @@ public partial class PrintDialogWindow : Wpf.Ui.Controls.FluentWindow
 
     private void Cancel_Click(object sender, RoutedEventArgs e) { DialogResult = false; }
 
+    private PrintRange SelectedRange() => (RangeBox.SelectedItem as ComboBoxItem)?.Tag is PrintRange range ? range : PrintRange.All;
+
     private void Print_Click(object sender, RoutedEventArgs e)
     {
         SelectedPrinter = PrinterBox.SelectedItem as string;
         if (!int.TryParse(CopiesBox.Text, out var copies) || copies < 1 || copies > 99) { HintText.Text = "请输入 1 至 99 的打印份数。"; return; }
         Copies = Math.Min(copies, 99);
         // Task 6：把界面选择映射为 PrintOptions（范围/方向/排版/单双面/份数）
-        var range = RangeBox.SelectedIndex switch { 0 => PrintRange.All, 1 => PrintRange.InvoicesOnly, _ => PrintRange.ShotsOnly };
+        var range = SelectedRange();
         var orient = OrientationBox.SelectedIndex switch { 0 => PrintOrientation.Auto, 1 => PrintOrientation.Portrait, _ => PrintOrientation.Landscape };
         var layout = LayoutBox.SelectedIndex switch { 0 => ShotLayout.SinglePerPage, 1 => ShotLayout.TwoPerPage, _ => ShotLayout.FourPerPage };
-        Options = new PrintOptions(Range: range, ShotLayout: layout, Orientation: orient, Duplex: DuplexBox.IsChecked == true, Copies: Copies);
+        Options = new PrintOptions(Range: range, ShotLayout: layout, Orientation: orient, Duplex: DuplexBox.SelectedIndex>0, Copies: Copies, ShortEdge: DuplexBox.SelectedIndex==2, PaperName:PaperBox.SelectedIndex>0?PaperBox.SelectedItem as string:null);
         DialogResult = true;
     }
 }

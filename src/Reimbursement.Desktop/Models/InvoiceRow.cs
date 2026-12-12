@@ -7,6 +7,7 @@ public sealed class InvoiceRow : ObservableObject
     public string Purpose { get; init; } = InvoicePurposes.Monthly;
     public string RowId { get; init; } = Guid.NewGuid().ToString("N");
     public Invoice? Data { get; init; }
+    public PartialInvoice? PartialData { get; init; }
     public string PdfSha256 { get; init; } = "";
     public string RecognitionError { get; init; } = "";
     public string? OriginalPath { get; init; }
@@ -43,10 +44,11 @@ public sealed class InvoiceRow : ObservableObject
     public bool IsBlocked => !IsEligible;
     public string InformationColor => "#EAF1F7";
     public string InformationHeaderColor => IsBlocked ? StatusColor : "#EAF1F7";
-    public string KeyInformation => $"识别状态：{Kind}\n价税合计：{(Data is null && !InvoiceNumber.StartsWith("DEMO") ? "未识别" : AmountText)}\n发票号码：{InvoiceNumber}\n发票代码：{(string.IsNullOrEmpty(Data?.Code) ? "无 / 未识别" : Data.Code)}\n购买方：{Buyer}\n购买方税号：{(string.IsNullOrEmpty(Data?.TaxNumber) ? "未识别" : Data.TaxNumber)}\n归属日期：{DateText}（{DateSource}）\n开票日期：{Data?.IssueDate ?? "未识别"}\n费用类别：{Category}\n票面类型：{Data?.Recognition?.Kind ?? "未记录"}\n消费子类：{Data?.Recognition?.Subtype ?? "未记录"}\nPDF 页数：{Pages}\n原始来源：{Source}" + (Data?.Correction is {} audit ? $"\n人工纠正时间：{audit.AppliedUtc}\n纠正原因：{audit.Edit.Reason}\n原识别日期：{audit.AutomaticValues?.Date ?? "未识别"}\n原识别类别：{audit.AutomaticValues?.Category ?? "未识别"}\n原购买方：{(string.IsNullOrWhiteSpace(audit.AutomaticValues?.Buyer) ? "未识别 / 缺失" : audit.AutomaticValues.Buyer)}\n原购买方税号：{(string.IsNullOrWhiteSpace(audit.AutomaticValues?.TaxNumber) ? "未识别 / 缺失" : audit.AutomaticValues.TaxNumber)}\n此前纠正次数：{audit.Revisions?.Length ?? 0}\n原识别异常：{audit.AutomaticError ?? "无"}" : "");
+    public string KeyInformation => $"识别状态：{Kind}{(PartialData != null ? "（以下已读字段待核对）" : "")}\n价税合计：{AmountText}\n发票号码：{InvoiceNumber}\n发票代码：{(Data?.Code is { Length: > 0 } code ? code : PartialData?.Code ?? "无 / 未识别")}\n购买方：{Buyer}\n购买方税号：{(Data?.TaxNumber is { Length: > 0 } tax ? tax : PartialData?.TaxNumber ?? "未识别")}\n归属日期：{DateText}（{DateSource}）\n开票日期：{Data?.IssueDate ?? PartialData?.IssueDate ?? "未识别"}\n费用类别：{Category}\n票面类型：{Data?.Recognition?.Kind ?? PartialData?.Kind ?? "未记录"}\n消费子类：{(Data?.Recognition?.Subtype is { Length: > 0 } subtype ? subtype : "未记录")}\nPDF 页数：{Pages}\n原始来源：{Source}" + (Data?.Correction is {} audit ? $"\n人工纠正时间：{audit.AppliedUtc}\n纠正原因：{audit.Edit.Reason}\n原识别日期：{audit.AutomaticValues?.Date ?? "未识别"}\n原识别类别：{audit.AutomaticValues?.Category ?? "未识别"}\n原购买方：{(string.IsNullOrWhiteSpace(audit.AutomaticValues?.Buyer) ? "未识别 / 缺失" : audit.AutomaticValues.Buyer)}\n原购买方税号：{(string.IsNullOrWhiteSpace(audit.AutomaticValues?.TaxNumber) ? "未识别 / 缺失" : audit.AutomaticValues.TaxNumber)}\n此前纠正次数：{audit.Revisions?.Length ?? 0}\n原识别异常：{audit.AutomaticError ?? "无"}" : "");
     public string Kind => DisplayStatus;
     public string DateText => Date == DateTime.MinValue ? "未识别" : Date.ToString("yyyy-MM-dd");
-    public string AmountText => $"¥{Amount:N2}";
+    public string AmountText => Data is null && PartialData?.Amount is null && Amount == 0 && !InvoiceNumber.StartsWith("DEMO")
+        ? "未识别" : $"¥{Amount:N2}";
     // 状态颜色统一规则：可报销为青绿；识别失败、含多张发票属于读不到可用票面的严重异常，用红色；
     // 其余异常（金额异常、抬头/税号不符、非本月、重复发票、同号信息冲突等）统一用黄色警告。
     // 重新识别中是临时处理态，保持灰色中性，避免误报。

@@ -28,11 +28,12 @@ public record WorkerRequest(string Mode, string WorkDirectory, string[]? Inputs 
     int Page = 1, string? Source = null, string? Target = null, string? Month = null,
     string Office = "auto", List<Invoice>? Invoices = null, bool NewWorkbook = true,
     int ParentProcessId = 0, string? ExpectedHash = null, string? TypographySource = null, InvoiceManualEdit? ManualEdit = null, InvoiceCorrectionAudit? PreviousCorrection = null,
-    bool ImagesOnly = false, string ExportMode = "all", List<NoInvoicePayment>? NoInvoicePayments = null);
+    bool ImagesOnly = false, string ExportMode = "all", List<NoInvoicePayment>? NoInvoicePayments = null, string? TaskId = null, string? Company = null,
+    bool IncludePartialInvoice = false);
 // 异常级别：Warning=黄色警示（如被拦截的截图，员工可核对），Error=红色错误（如发票识别失败/文件异常）
 public enum ProblemSeverity { Warning, Error }
 // Origin=来源/文件名（展示用）；Purpose=所属页签（InvoicePurposes 常量，空串=通用/跨页签），供异常弹窗按页签筛选与定位
-public record ImportProblem(string Origin, string Message, string? Path = null, ProblemSeverity Severity = ProblemSeverity.Warning, string Purpose = "");
+public record ImportProblem(string Origin, string Message, string? Path = null, ProblemSeverity Severity = ProblemSeverity.Warning, string Purpose = "", string? SourceIdentity = null, PartialInvoice? PartialInvoice = null);
 // 异常级别判定规则集中处：与 InvoiceRow 行颜色、IssuesWindow 弹窗级别保持一致，避免散落各处漏传 Severity 导致级别错位。
 public static class ProblemSeverityRules
 {
@@ -49,17 +50,24 @@ public static class ProblemSeverityRules
     }
 }
 public record FinanceInvoiceMetadata(string Number, string Seller, decimal? Amount);
-// 财务报销单金额重算汇总（finance-summarize）：金额全部来自票面/JSON 重算，不读 xlsx 单元格填报值；
-// 单元格值仅用于 Discrepancies 差异对比（防篡改），截图 hash 不一致记入 ScreenshotIssues。
+// 财务汇总金额来自原件及付款记录，AmountComparison 单独保留表内数据和可核对的重算依据。
+// 单元格金额差异记入 Discrepancies，截图摘要异常记入 ScreenshotIssues。
 //   InvoicedAmount   = 已开票 sheet 总计行以上正常发票 PDF 票面金额合计（Kind=Invoice）
 //   SubstituteAmount = 已开票 sheet 总计行以下替票 PDF 票面金额合计（Kind=Substitute）
 //   NoInvoiceAmount  = 未开票 sheet CW_NOPAY JSON 中 Confirmed 记录金额合计
 //   VoidSubstitute   = 替票超出无票的作废额 = AmountMath.VoidSubstitute(Substitute, NoInvoice)
+//   未通过校核时 TotalPayable 和 FilePayable 为空，通过校核的单页 FilePayable 为本页表内应付。
 //   TotalPayable     = 总应付 = AmountMath.TotalPayable(Invoiced, NoInvoice)（替票只 redistributes 不改变总额）
 public record FinanceSummary(
     decimal InvoicedAmount, decimal SubstituteAmount, decimal NoInvoiceAmount,
-    decimal VoidSubstitute, decimal TotalPayable,
-    List<FinanceDiscrepancy> Discrepancies, List<string> ScreenshotIssues);
+    decimal VoidSubstitute, decimal? TotalPayable,
+    List<FinanceDiscrepancy> Discrepancies, List<string> ScreenshotIssues,
+    decimal? FilePayable = null, SettlementContext? Context = null, List<string>? Issues = null,
+    int RecognizedCount = 0, int PdfCount = 0, bool Partial = false, bool HasNoInvoiceAmount = true,
+    bool HasInvoiceAmount = true, bool HasSubstituteAmount = true, FinanceAmountComparison? AmountComparison = null);
+public record FinanceAmounts(decimal? Invoiced, decimal? Substitute, decimal? InvoicedPayable,
+    decimal? Unbilled, decimal? VoidSubstitute, decimal? UnbilledPayable, decimal? TotalPayable);
+public record FinanceAmountComparison(FinanceAmounts Workbook, FinanceAmounts Recomputed);
 // 单元格填报值与票面/JSON 重算值的差异（超 1 分即记）；Field 为单元格标签（如「新开票」「应付款」）
 public record FinanceDiscrepancy(string Field, decimal CellValue, decimal RecognizedValue, decimal Diff);
 // 财务发现文件的形态分类（DiscoveredFile.Kind 取值）：
@@ -73,10 +81,14 @@ public static class FinanceFileKinds
     public const string Substitute = "substitute";
     public const string Shot = "shot";
 }
-public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null, string Kind = "", bool HasInvoiced = false, bool HasNoInvoice = false);
+public record DiscoveredFile(string Path, string Origin, string[] Sources, string Sha256 = "", FinanceInvoiceMetadata? FinanceMetadata = null, string Kind = "", bool HasInvoiced = false, bool HasNoInvoice = false, string? SourceIdentity = null);
 public record WorkerResult(List<Invoice>? Invoices = null, List<ImportProblem>? Errors = null,
     string? PreviewPath = null, string? Month = null, string? Target = null, string? Error = null, List<DiscoveredFile>? Files = null, InvoiceDraft? Draft = null,
-    List<NoInvoicePayment>? NoInvoicePayments = null, FinanceSummary? Summary = null);
+    List<NoInvoicePayment>? NoInvoicePayments = null, FinanceSummary? Summary = null,
+    PartialInvoice? PartialInvoice = null);
+public record PartialInvoice(string? Number, string? Code, string? Buyer, string? TaxNumber,
+    string? IssueDate, string? Date, string? DateSource, string? Kind, string? Category, decimal? Amount, int Pages,
+    string? Subtype = null);
 public static class ConsumptionTypes
 {
     public static string Canonical(string subtype) => subtype switch { "酒类购货" => "其他商品或服务", "铁路乘车" => "铁路", _ => subtype };
@@ -91,18 +103,42 @@ public static class ConsumptionTypes
 public static class BusinessRules
 {
     public static string Normalize(string text) => Regex.Replace(text.Normalize(System.Text.NormalizationForm.FormKC), @"\s+", "");
+    public static bool IsBuyerTaxNumber(string value) =>
+        Regex.IsMatch(Normalize(value), @"^(?:[A-Z0-9]{15}|[A-Z0-9]{18}|[A-Z0-9]{20})$", RegexOptions.IgnoreCase);
+    private static bool BuyerNameMatches(Invoice invoice, CompanyProfile company) => Normalize(invoice.Buyer) == Normalize(company.Name);
+    private static bool BuyerTaxMatches(Invoice invoice, CompanyProfile company) =>
+        Normalize(invoice.TaxNumber).Equals(Normalize(company.TaxNumber), StringComparison.OrdinalIgnoreCase);
+
+    public static string? BuyerInformationIssue(Invoice invoice)
+    {
+        var missingName = string.IsNullOrWhiteSpace(invoice.Buyer);
+        var taxIssue = string.IsNullOrWhiteSpace(invoice.TaxNumber) ? "购买方税号为空"
+            : !IsBuyerTaxNumber(invoice.TaxNumber) ? "购买方税号格式不完整" : null;
+        if (!missingName && taxIssue == null) return null;
+        var issues = new[] { missingName ? "购买方名称为空" : null, taxIssue }.OfType<string>().ToArray();
+        return "购买方信息不全：" + string.Join("；", issues) + "。请核对原票。";
+    }
+
+    public static string DescribeBuyerMismatch(Invoice invoice, CompanyProfile company)
+    {
+        var reasons = new List<string>(2);
+        if (!BuyerNameMatches(invoice, company))
+            reasons.Add($"名称不一致（票面：{invoice.Buyer}；当前公司：{company.Name}）");
+        if (!BuyerTaxMatches(invoice, company))
+            reasons.Add($"税号不一致（票面：{invoice.TaxNumber}；当前公司：{company.TaxNumber}）");
+        return "购买方信息非当前公司：" + string.Join("；", reasons) + "。请核对票面及所选公司。";
+    }
     // 金融口径金额判等：双方先按分四舍五入（MidpointRounding.AwayFromZero，财务惯例半分进位），再精确比较。
     // 消除 double→decimal 转换与累加产生的微小尾差；相差一分及以上必然判不等，不用容差 epsilon。
     public static bool MoneyEquals(decimal actual, decimal expected)
         => decimal.Round(actual, 2, MidpointRounding.AwayFromZero) == decimal.Round(expected, 2, MidpointRounding.AwayFromZero);
     public static string Validate(Invoice invoice, CompanyProfile company, string month)
     {
-        if (string.IsNullOrWhiteSpace(invoice.Buyer) || string.IsNullOrWhiteSpace(invoice.TaxNumber)
-            || !Regex.IsMatch(Normalize(invoice.TaxNumber), @"^(?:[A-Z0-9]{15}|[A-Z0-9]{18}|[A-Z0-9]{20})$", RegexOptions.IgnoreCase)) return "识别失败";
+        if (BuyerInformationIssue(invoice) != null) return "识别失败";
         // 金额必须为正且精确到分；超过两位小数（如 1.005 元）视为异常，禁止进入报销汇总与导出
-        if (invoice.Amount <= 0 || decimal.Round(invoice.Amount, 2, MidpointRounding.AwayFromZero) != invoice.Amount) return "金额异常";
-        if (Normalize(invoice.Buyer) != Normalize(company.Name)) return "抬头不符";
-        if (!Normalize(invoice.TaxNumber).Equals(Normalize(company.TaxNumber), StringComparison.OrdinalIgnoreCase)) return "税号不符";
+        if (!AmountMath.IsPayment(invoice.Amount)) return "金额异常";
+        if (!BuyerNameMatches(invoice, company)) return "抬头不符";
+        if (!BuyerTaxMatches(invoice, company)) return "税号不符";
         if (!invoice.Date.StartsWith(month + "-", StringComparison.Ordinal)) return "非本月";
         return "可报销";
     }

@@ -1,5 +1,88 @@
 # Validation status
 
+## 2026-12-13 · 无票截图默认其他费用
+
+Release 构建 0 警告、0 错误。桌面自检退出 0，182 项通过、1 项跳过。覆盖住宿、车辆和交通优先、空文本默认值、OCR 降级及真实 45.00 元订阅截图。15 张发票和 6 张截图的真实数据端到端回归 0 项失败。确认并追加导出后，独立从第二代、第三代文件回读该截图为 45.00 元、其他费用、已确认。原始证据在 `artifacts/noinvoice-default-category-20261213/`。
+
+## 2026-12-13 · 历史摘要、对账表及表格样式
+
+Release 构建无警告、无错误。8 份 Worker 工作簿对账断言通过，双页 64.00 元、两类零值、单页表内 51.15/12.85 元及分项差一分均按预期显示或标记。实机 WPF 用例验证继续整理三行摘要、单页表内金额与未知重算、最小窗宽完整圆角页签、居中表头和差额状态。财务工作流 31 项通过。完整桌面自检 180 PASS、1 FAIL、1 SKIP，失败为已有无票费用类别回写自检，跳过为开发目录单文件更新。原始测试及实机截图在 `artifacts/amount-review-20261213/`。
+
+## 2026-12-13 · 两个报销模块功能测试
+
+本地 Release 构建 0 警告、0 错误。Worker 48 项业务和 80 项 Excel 协议、识别回归 60 项通过。桌面自检 179 PASS、1 FAIL、1 SKIP。另复测人工纠正 43 项、跨页签查重 13 项、实际导出窗口 18 项、财务工作流 31 项通过。三代追加按原件摘要比对并由财务重算为 64.00、182.63、138.64 元。两种单页补成双页成功。Excel/WPS 本机生成、四种另存及回读通过。单页财务缺本文件应付显示，适用金额栏差一分钱可检出。已采集工具分支覆盖，Worker 64.03%，Desktop 37.79%，原始数据按程序集保留。实体打印、完整 Office 版本矩阵与独立识别率仍待验收。
+
+详见[功能测试报告](reimbursement-functional-test-report-2026-12-13.zh-CN.md)，原始证据在 `artifacts/functional-20261213/`。本轮未修改生产代码、未发布。
+
+## 2026-12-13 · 整理报销单交互与导出金额
+
+有票和替票人工纠正期间，换行、切页及导出都会触发提醒，当前选中项保留。无票未确认时可继续换行和切页，导出按钮及各范围禁用，悬停显示全任务待确认笔数。无票逐笔确认，同日期同金额的有票、替票或其他截图在右侧预览下方显示疑似重复。修改日期、金额或类别后重新确认，确认有效记录时自动勾选。
+
+Release 构建 0 警告、0 错误。桌面自检 175 项通过、2 项跳过。人工纠正专项 43 项通过，WPF 与 Excel 导出专项 18 项通过。实际窗口验证了纠正时三种拦截提示、进度框打开后主窗口禁用、取消导出后无结果文件并恢复操作。混合单全部应付 64.00 元，仅已开票 51.15 元，仅未开票 12.85 元，单页的完成提示与 Excel 回读一致。任务副本缺图、截图摘要变化时只禁选对应行，其余凭证正常导出并回读为 24.00 元，源历史文件保持原样。
+
+原始构建、自检、专项日志与工作簿位于 `artifacts/employee-workflow-20261213/`。本轮使用 Excel COM，未验证 WPS、真实截图 OCR 识别率和单文件更新，未打包发布。
+
+## 2026-12-13 · 员工整理报销单界面及金额审查
+
+Release 构建 0 警告、0 错误，桌面自检退出 0，日志有 175 项 PASS、2 项 SKIP。Excel 实测有票 24.00 元、替票 27.15 元时，无票为零则应付 24.00 元。无票 40.00 元时，全部、仅已开票、仅未开票分别应付 64.00、51.15、12.85 元。纯无票 0.10 元加 0.20 元、按日分类定位、同日同类别多图、未确认明细排除，以及直接传入 Worker 的异常记录兜底校验均有定向记录。员工端业务规则是禁选单条不合格记录，有效记录仍可汇算和导出。
+
+WPF 复现导出期间勾选变化导致提示 40.00 元、工作簿 64.00 元且任务无待导出标记。Excel 和回读接受模拟同笔消费的 PDF 与截图同时计入，24.00 元算为 48.00 元。合成 OCR 文本复现原价或退款被填为报销金额，行模型复现修改日期后旧确认和勾选被恢复。详见[审查报告](employee-reimbursement-review-2026-12-13.zh-CN.md)，原始结果在 `artifacts/employee-review-20261213/`。本轮未改业务代码。WPS、真实截图 OCR 识别率及单文件更新未验证。
+
+## 2026-12-12 · Unbilled sheet substitute total
+
+Excel generated both a full workbook and an unbilled-only workbook with substitute invoices totaling ¥340.90 and unbilled expenses of ¥83.86. Both showed ¥340.90 in Unbilled F34 and ¥0.00 in F35. The full workbook showed ¥83.86 in the billed sheet's effective substitute field and ¥5,510.68 payable. Finance and history accepted both exports and the corresponding legacy workbook. Replacing the new F34 with ¥83.86 produced a discrepancy for that address. The 48 business and 80 Excel protocol checks passed. Logs and workbooks are in `artifacts/substitute-total/`. This run used Excel COM.
+
+## 2026-12-12 · Duplicate screenshot import feedback
+
+The baseline regression found that re-importing a known screenshot called the OCR filter before deciding to skip the file. The updated desktop self-test used an embedded screenshot recovered from history, imported the exact same path twice, and checked the visible WPF message above the unbilled grid. It then imported a renamed byte-identical copy together with a new screenshot. The all-duplicate request made zero OCR calls and retained the existing row. The mixed request recognized the new image only and reported one skip and one addition. Desktop built with zero compile errors. Raw logs are under `artifacts/noinvoice-duplicate/`.
+
+## 2026-12-12 · Startup file picker and inline error details
+
+With no file selected, the history card shows the original centered chooser with its icon and format hint. Choosing a file switches the card to a compact filename row. A validation failure shows the full reason immediately in a read-only scrolling field with a copy action.
+
+Local build, self-test and screenshots are in `artifacts/startup-history-layout-20261212/final/`. The WPF regression confirms the initial chooser with an update banner visible and then drives a real worker rejection at a long path. It checks that the reason and Continue button fit in the default window, that long reasons and the smaller startup window can scroll, and that retry clears the previous error. Screenshots cover startup with and without an update and failure with the update still visible.
+
+Release built with zero errors and the same NU1900 advisory-data warnings. The full suite reported 173 PASS, 1 FAIL and 2 SKIP. The failure remains the existing no-invoice category write-back check reproduced under the earlier startup baseline.
+
+## 2026-12-12 · Startup history validation feedback
+
+The startup window now allocates its own row for the history status and scrolls when the available height is limited. The file control displays the filename in one line and keeps the complete path in its tooltip. A rejected workbook leaves a visible error with the worker's reason. The details can expand and be copied, and the next validation clears the previous result.
+
+Local evidence in `artifacts/startup-history-error-20261212/` includes the original WPF reproduction in `red/` (the validation label ended at 545.3 DIP and the Continue button started at 480.0 DIP), the unchanged-startup comparison in `baseline/`, and the final build, self-test and screenshots in `final/`. The new WPF regression combines a demo update banner with an actual worker rejection of a synthetic workbook at a long path. It checks the visible reason, filename and tooltip, reselect and continue states, expanded details, scrolling at 340 DIP, and clearing details on retry. The clipboard contents and live update server were outside this startup regression.
+
+The Release build had zero errors and reported cached NU1900 SSL advisory-data warnings. The desktop suite reported 173 PASS, 1 FAIL and 2 SKIP. The same no-invoice category write-back test failed on the unchanged startup baseline, which reported 172 PASS. The skips were the single-file update helper and the optional real OCR fixtures. Validation used the local development build.
+
+## 2026-12-12 · Editable lodging correction and direct expense categories
+
+The previous date-only form locked other fields on the first correction of a normally recognized lodging invoice. The updated editor focuses the expense date and binds the four workbook categories directly. Saving still validates original invoice identity, issue date and amount, and constrains railway, passenger and fuel invoices to their supported categories. Legacy subtype-based audit records remain readable.
+
+The recognition suite passed 60 checks, including two assertions reproduced against the previous worker behavior. The desktop correction suite passed 45 assertions, including input through the actual WPF controls and an Excel round trip with the reported ¥98.63 lodging PDF. Its corrected date, category, amount and audit survived history import. A separate read of a legacy workbook restored the original ¥100.00 audited lodging entry with its subtype. Evidence is in `artifacts/lodging-correction/`; Desktop built with zero compile errors and NU1900 warnings while retrieving NuGet advisory data.
+
+## 2026-12-12 · Finance reliability and PDF layout regression
+
+Evidence is local under `artifacts/fixes-20261212/`. The original review evidence remains in `artifacts/review-20261212/`.
+
+| Area | Observed result |
+| --- | --- |
+| Settlement and cents | The integer-cent oracle matched all 100,000 seeded cases. Actual Excel export, finance verification and history agreed on ¥24.00 with ¥24.00 normal, ¥27.15 substitute and zero unbilled. With ¥40.00 unbilled, all / billed / unbilled file payables were ¥64.00 / ¥51.15 / ¥12.85. Overprecision including 1.000 at entry and 1.005 in the export request was rejected. |
+| Workbook verification | 47 Worker business/configuration checks and 80 Excel protocol checks in `engine-settlement/`, plus 30 targeted regression assertions in `final-regression.log`. The valid corrected ¥100 invoice replayed with its audit. A ¥0.01 edit, malformed/removed metadata, wrong-month payment and corrupt attachments were identified and failed history validation. The two cases in `atomic-verified.log` confirmed validation failure preserved an existing target and left no new or pending file. |
+| Append and OLE | An Excel export and history read succeeded for each of the three scopes. The two single-sheet histories regenerated with both sheets from their available originals. The real-data suite exercised three generations, recovered 5/5 included screenshots, and tested reducing a multi-part metadata record. |
+| PDF | 58 recognition checks and 13 large-amount checks. All 13 synthetic geometry variants passed. All 15 December PDFs and 8 additional historic PDFs parsed with unchanged number, buyer, tax number, category, invoice date, expense date and amount against the baseline, matched by original SHA256. Tuotuo at 0.5×, 1× and 2× returned ¥27.15. Conflicting totals and excess precision were rejected. |
+| Desktop | 175 PASS lines in `desktop/state-checks.txt`. The optional local integration covered recognized invoices, screenshot preview, grouped attachment export, duplicate submissions, incomplete and differing amounts, pure unbilled history and OCR unavailable. Six genuine screenshot fixtures passed the OCR check. |
+| Print | Page grouping and duplex boundaries passed in process. The mixed workbook produced a three-page local PDF through Microsoft Print to PDF. Paper selection and long/short-edge mapping have no physical-driver acceptance on an office printer. |
+
+The final real-data run passed 46 assertions, with the report at `e2e-settlement/e2e-report.txt`. The legacy finance workflow passed 31 assertions in `finance-workflow/workflow.txt`, including source-file lock handling and exporting original PDFs when recognition fails. The old fixture intentionally provided phantom unbilled rows with no backing images, which the new export correctly rejected. The revised fixture embeds distinct real images and exercises the same metadata shrink path. The final build had no compile errors. The local NuGet advisory retrieval returned an NU1900 SSL warning. Live WPS automation was unavailable. Scan-only PDFs and unfamiliar layouts remain subject to manual verification. Screenshot matching verifies attachment identity to the workbook's payment records. Staff should still compare reported amounts with the underlying screenshot.
+
+## 2026-12-12 · Review and targeted reproductions (no production changes)
+
+[Detailed review](review-2026-12-12.zh-CN.md) records current-source tests and separates runtime findings from static UI observations. Current Worker build: zero errors, one NU1900 SSL advisory-data warning. All 15 PDFs in the user-specified December sample directory parsed (returned gross sum 6293.87); five of thirteen synthetic geometry cases and a 2x page-scale derivative of the real Tuotuo invoice still failed. One additional unproven tax-treatment combination was rejected and is not counted as a valid-invoice defect. AmountMath matched an independent integer-cent oracle in 100,000 seeded valid-input cases.
+
+Actual Excel/Worker reproductions include the zero-unbilled substitute overpayment branch (24+27.15 exported payable 51.15 vs core total 24), a valid corrected historical 100 invoice summarized as zero without errors, total-cell tampering not detected, two 1.005 no-invoice records yielding worksheet total 2.02 vs payable/finance 2.01, single-sheet offset-context loss, invalid JSON/negative/subcent metadata, pure-no-invoice history failure, missing-image successful export and lodging-attachment overflow. Raw jobs/results, scripts and generated workbooks remain in ignored `artifacts/review-20261212/`. Initial sandbox COM-denied attempts were rerun with approved access. Temporary harness setup errors are not product findings. No product source changes, commits, push or release; three pre-existing modified files retained identical SHA256. No full desktop self-test, WPS acceptance or physical printing was performed.
+
+## 2026-12-12 · Context reload (static inspection only)
+
+Re-read the current no-invoice workflow, workbook generation/history recovery and finance processing implementation at local branch `feature/finance-noinvoice-print`, HEAD `2fcf091`, including existing uncommitted recognition changes. [Current module context](current-module-context.zh-CN.md) separates implementation, design intent, existing evidence and six paths requiring reproduction. No build, application execution, new test run, publishing or remote release verification was performed. Existing self-test and E2E files were read only; they do not establish coverage of the current uncommitted code. This entry adds no new runtime acceptance claim.
+
 ## 2026-12-08 · 0.2.21 Long monetary fields (local Preview)
 
 RuleVersion2026-12-08.1. Total line now requires a complete anchored label/net/tax pattern rather than exact text left of an inferred amount boundary. Captured full totals preserve currency signs/leading digits. Body amounts and taxes prefer complete monetary tokens by their right edges; ambiguous candidates fail. Existing two-decimal, line/control sums and net+tax=gross checks remain unchanged, as do company/month rules.
@@ -288,3 +371,50 @@ artifacts/finance-tax-tools-20261209/：
 ## 2026-12-10：0.2.28 正式发布完成
 
 源码提交688ecf9b1763fe4ab218f8c4364890519aa8da34已推送main；GitHub v0.2.28为Stable/Latest，非草稿、非预发布。EXE74615618字节，SHA256 8D234DA890C3F6E4ECBA20E877F2C474EA1CBF55FF918DA200E3BCAE2E603163；EXE、SHA256SUMS.txt与签名update-manifest.json三资产均uploaded，远端EXE摘要及字节数与本地一致。最终正式单文件--self-test退出0；清单公钥验签通过。发布链接https://github.com/16201323/reimbursement-assistant/releases/tag/v0.2.28 。不扩展此前税务、真实票型或物理打印验收范围。
+
+## 2026-12-13 购方提示、失败字段保留和铁路退票费验证
+
+证据目录为 `artifacts/rail-refund-20261213/`。Release 构建 0 警告、0 错误，识别检查 68 项通过。
+
+- 桌面直接导入真实 `26369234047000012421.zip`，其中含 PDF 和 OFD，当前发票扫描只读取 PDF。旧规则报“铁路票价缺失或无法定位”，新规则认出退票费 ¥2.00。票面未列退票日期，归属采用开票日 2026-04-30，来源标作“开票日期（退票费）”。原乘车日为 2026-04-20。选择诚纬公司，列表显示“抬头不符”，详情同时列出名称和税号差异，金额未计入报销。参见 `baseline.json.result.json`、`zip-parse/job.json.result.json`、`desktop-dedup/dedup-checks.txt`。ZIP SHA-256 前后均为 `61248B5BE189255A64BC40D096F14FD623055722015CE2BD0C5194F1CF0FE06E`。
+- 同批真实目录扫描 47 个 PDF 条目，43 个解析成功，4 个购买方税号未读到。4 个失败条目的已读金额分别为及时用车 ¥22.53、曹操出行 ¥18.35、京东 ¥19.90、`12月发票.zip` 内 `餐-.pdf` ¥85.00。全部仍标失败，并保留票号、日期、金额、费用类别。桌面实测餐票金额 ¥85.00 可查，报销合计 ¥0.00。补录后仍需走现有校验和去重。参见 `worker-checks.txt` 与 `desktop-dedup/dedup-checks.txt`。
+- 财务使用复制的测试报销单，通过清空副本的人工纠正记录复现票面缺购方名称，保留票号和 ¥100.00 待核对金额，财务已核总应付为空。参见 `finance-partial/result.txt` 和 `finance-partial/job.json.result.json`。
+- 合成测试覆盖两项购买方字段都缺失、待核对字段带入人工纠正、独立多票不串字段、退票日期优先、开票日兜底、零及负数退票费、票价与退票费冲突。真实退票结论仅覆盖提供的单张 PDF 票样。
+- 当前自动发票识别解析有文字层的通用电子普通/专用发票和铁路电子客票。专用版式的民航电子行程单、机动车销售统一发票、二手车销售统一发票、通用定额发票、财政电子票据，以及仅有 OFD/XML 或仅有图片文字的发票无对应解析入口。通用电子发票采用航空类项目时仍按通用规则校验。民航电子行程单票样见[财政部应用指南图 6-21](https://kjs.mof.gov.cn/zt/kuaijixinxihuajianshe/dzpzkjsjbzshsd/czznhjswd/202505/P020250519337890192554.pdf#page=39)，领取和购方填写规则见[三部门公告 2024 年第 9 号](https://shanghai.chinatax.gov.cn/zcfw/zcfgk/swzsgl/202411/t473977.html)。
+- 完整桌面自检加载真实无票截图目录及金额核对样本，182 条 PASS，开发目录的单文件更新助手检查 1 条 SKIP。参见 `desktop-self-test-with-ocr.txt`。
+- 用两张合成的本公司铁路退票费票样做 Excel 新建、历史导入、追加导出和报销单处理重验。首份文件与财务总应付均为 ¥2.00；追加 ¥1.50 后，两处总应付均为 ¥3.50，无金额差异。参见 `rail-export.txt` 和 `rail-export/` 中的原始请求与结果。
+
+## 2026-12-13 铁路退票归属修订及航空票据验证
+
+本轮日期规则替代上一轮的退票日期和开票日回退。证据位于 `artifacts/airfare-20261213/`。
+
+| 样本 | 操作 | 票面金额 | 归属和结果 |
+| --- | --- | ---: | --- |
+| `26369234047000012421.zip` | 桌面直接导入，提取 PDF | ¥2.00 | 2026-04-20 原开车日，开票日 2026-04-30 单列。非诚纬购方，禁选。 |
+| `订单14245376198电子报销凭证.pdf` | 桌面导入并用 Worker 核对票号、价税合计与税额 | ¥450.00 | 2020-12-29 备注乘机日，2021-01-26 开票，税额 ¥25.47。非诚纬购方，禁选。 |
+| `订单14250808582电子报销凭证.pdf` | 桌面导入并用 Worker 核对票号、价税合计与税额 | ¥760.00 | 2020-12-30 备注乘机日，2021-01-26 开票，税额 ¥43.02。非诚纬购方，禁选。 |
+| `个人登机凭证.pdf` | 发票识别 | — | 未取得可纳入发票。 |
+| 财政部图 6-21 版式合成样本 | 按官方空白图填入测试字段，桌面同版 Worker 识别、Excel 新建导出、财务回读 | ¥1,065.00 | 归属 2026-12-05，填开日期 2026-12-07，税额 ¥83.81，单列保险费不加入合计；两侧总应付一致。 |
+| 前份 Excel 报销单及合成的诚纬铁路退票费样本 | 历史导入后追加 ¥2.00，重新导出并财务回读 | ¥1,067.00 | 文件总应付与财务已核总应付一致，无金额差异。 |
+
+铁路回归覆盖只列开票或退票日时拒绝、按原开车日跨月归属、同时存在退票日时仍用原开车日，以及阻止手动纠正改为开票日。航空回归覆盖税费勾稽、合计差一分、红冲、缺税号保留字段、同月多航段和跨月需确认。真实 ZIP 和两份旧版发票原件 SHA-256 与修改前一致。原始运行输出见 `end-to-end.txt`、`desktop-real/dedup-checks.txt`、`recognition.txt` 和各 Worker 任务的 JSON。
+
+现代行程单当前验证针对官方空白图所示字段结构生成的 PDF 测试票，未覆盖真实开具的新版航空电子行程单、OFD 或不同航司版式。两份旧版是浙江、上海的通用增值税电子普票，代订机票信息来自备注。 [财政部官方票样，图 6-21](https://kjs.mof.gov.cn/zt/kuaijixinxihuajianshe/dzpzkjsjbzshsd/czznhjswd/202505/P020250519337890192554.pdf#page=39)
+
+Release 构建 0 警告、0 错误；识别专项 77 项通过。以同一发现清单复跑上轮 47 个真实 PDF 条目，仍为 43 个成功、4 个已知购方异常，失败名单均保留已读字段。见 `build.txt`、`recognition.txt`、`previous-corpus.txt`。
+
+最终桌面自检 182 条通过，开发目录的单文件更新助手检查 1 条跳过。最终构建重跑新建及追加 Excel，结果仍为 ¥1,065.00 和 ¥1,067.00，见 `desktop-self-test.txt`、`final-replay.txt` 和 `final-replay/`。
+
+## 2026-12-13 变更后回归
+
+按铁路退票原开车日、新版航空行程单和旧版代订机票票样重跑识别、桌面自检、真实票导入及 Excel 新建/追加后财务回读。Release 构建 0 警告/错误，识别专项 77 PASS，桌面自检 182 PASS、1 SKIP，真实票桌面专项 18 PASS。新建航空报销单 ¥1,065.00，追加 ¥2.00 铁路退票费后 ¥1,067.00，报销单与财务回读一致。以往 47 个 PDF 条目抽样维持 43 个成功、4 个购方信息异常，无新增失败。完整 90 项人工矩阵没有逐项重跑。详见 `docs/regression-report-2026-12-13.zh-CN.md` 与 `artifacts/airfare-20261213/`。
+
+## 2026-12-13 · 财务旧问题修复及追加复跑
+
+Release 构建通过，0 警告、0 错误。财务 Worker 定向复测 6 项通过。正常混合单仍为 64.00 元，已开票应付款、未开票总计、未开票新开票差一分均被检出；跨月付款和损坏对冲记录均报告异常，以上异常都不提供可付款总额。通过桌面 EXE 重跑 15 张票两批追加，追加文件由财务 Worker 独立读出 15 张 PDF、6 张截图，发票 6293.87 元、无票 1228.86 元、总应付 7522.73 元，无差异。证据位于 artifacts/recheck-fixes-20261213/。
+
+## 2026-12-13 · 0.3.1 Stable 发布构建
+
+Windows x64 单文件 Stable 构建完成，版本 0.3.1，大小 81,154,820 字节，SHA-256 `F3DEFCF68C885689849B77414A639AFD77A3C92AED03A8CE66E2070CD38C0D47`。签名清单的版本、stable 通道、下载地址和 EXE 摘要匹配，内置公钥 RSA 验签通过。构建日志 `artifacts/logs/20261213-071815/publish.log` 有 1 条已知 `NETSDK1244` 兼容模式警告，未见错误；本次没有重跑桌面自检或完整人工矩阵。发布时的 GitHub 资产摘要和正式版状态待发布后补记。
+
+发布说明已列出未关闭的单页应付展示缺陷、无票类别界面自检待复核项，以及尚未完成的实体打印、新版真实航空票与独立识别率验收。已有回归记录不等于本次发布构建后的重新测试。

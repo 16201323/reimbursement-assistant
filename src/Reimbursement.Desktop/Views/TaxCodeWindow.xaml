@@ -60,7 +60,7 @@
    <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
     <TextBlock x:Name="ResultSummary" Text="共 0 条" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
-    <ui:DataGrid x:Name="ResultGrid" Grid.Row="1" Style="{StaticResource TaxGrid}" RowStyle="{StaticResource TaxRow}" CellStyle="{StaticResource TaxCell}"
+    <ui:DataGrid ColumnHeaderStyle="{StaticResource CenteredTableHeader}" x:Name="ResultGrid" Grid.Row="1" Style="{StaticResource TaxGrid}" RowStyle="{StaticResource TaxRow}" CellStyle="{StaticResource TaxCell}"
      AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SelectionMode="Single" RowDetailsVisibilityMode="VisibleWhenSelected"
      PreviewMouseLeftButtonDown="ResultGrid_PreviewMouseLeftButtonDown" MouseLeftButtonUp="ResultGrid_MouseLeftButtonUp" MouseDoubleClick="ResultGrid_MouseDoubleClick">
@@ -74,15 +74,15 @@
         </MultiBinding>
        </DataGridTextColumn.Binding>
        <DataGridTextColumn.ElementStyle>
-        <Style TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+        <Style TargetType="TextBlock" BasedOn="{StaticResource CenteredTableText}"><Setter Property="VerticalAlignment" Value="Center"/></Style>
        </DataGridTextColumn.ElementStyle>
       </DataGridTextColumn>
-      <DataGridTextColumn Header="编码" Binding="{Binding Code}" Width="210"/>
-      <DataGridTextColumn Header="简称（票面名称）" Binding="{Binding ShortName}" Width="200"/>
-      <DataGridTextColumn Header="分类名称" Binding="{Binding Name}" Width="*"/>
-      <DataGridTextColumn Header="税率" Binding="{Binding TaxRate}" Width="70"/>
-      <DataGridTextColumn Header="征收率" Binding="{Binding LevyRate}" Width="70"/>
-      <DataGridTextColumn Header="特殊政策" Binding="{Binding Policy}" Width="120"/>
+      <DataGridTextColumn Header="编码" Binding="{Binding Code}" Width="210" ElementStyle="{StaticResource CenteredTableText}"/>
+      <DataGridTextColumn Header="简称（票面名称）" Binding="{Binding ShortName}" Width="200" ElementStyle="{StaticResource CenteredTableText}"/>
+      <DataGridTextColumn Header="分类名称" Binding="{Binding Name}" Width="*" ElementStyle="{StaticResource CenteredTableText}"/>
+      <DataGridTextColumn Header="税率" Binding="{Binding TaxRate}" Width="70" ElementStyle="{StaticResource CenteredTableText}"/>
+      <DataGridTextColumn Header="征收率" Binding="{Binding LevyRate}" Width="70" ElementStyle="{StaticResource CenteredTableText}"/>
+      <DataGridTextColumn Header="特殊政策" Binding="{Binding Policy}" Width="120" ElementStyle="{StaticResource CenteredTableText}"/>
      </DataGrid.Columns>
      <DataGrid.RowDetailsTemplate>
       <DataTemplate>

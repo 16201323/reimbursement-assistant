@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-internal record OfficeJob(string Kind,string Source,string Target,string Month,List<Invoice> All,List<string> NewNumbers,string Assets,bool NewWorkbook,bool Patch=true,bool SetTestNote=false,bool SaveOnly=false,string? TypographySource=null,List<NoInvoicePayment>? NoInvoices=null,string ExportMode="all");
+internal record OfficeJob(string Kind,string Source,string Target,string Month,List<Invoice> All,List<string> NewNumbers,string Assets,bool NewWorkbook,bool Patch=true,bool SetTestNote=false,bool SaveOnly=false,string? TypographySource=null,List<NoInvoicePayment>? NoInvoices=null,string ExportMode="all",SettlementContext? Context=null);
 internal static class Office
 {
     [DllImport("ole32.dll",PreserveSig=false)] static extern void CoCreateInstance(in Guid clsid,IntPtr outer,uint context,in Guid iid,[MarshalAs(UnmanagedType.IDispatch)]out object instance);
@@ -26,6 +26,28 @@ internal static class Office
             Console.WriteLine(JsonSerializer.Serialize(new{type="office",pid=officePid,started=officeStarted,owned=officePid!=0&&!existingPids.Contains((int)officePid)}));
             if(officePid!=0&&!existingPids.Contains((int)officePid))Program.OwnedOffice[(int)officePid]=officeStarted;
             book=app.Workbooks.Open(Path.GetFullPath(job.Source),0,true);
+            // 追加单页历史时，只从正式模板复制缺失页，原页（含备注）仍保留。
+            bool HasSheet(string name)
+            {
+                for(int j=1;j<=book.Worksheets.Count;j++)if((string)book.Worksheets[j].Name==name)return true;
+                return false;
+            }
+            bool addedInvoice=false;
+            if(!job.SaveOnly)
+            {
+                foreach(var name in new[]{"已开票","未开票"})
+                {
+                    if(HasSheet(name) || name=="已开票" && job.ExportMode=="uninvoiced" || name=="未开票" && job.ExportMode=="invoiced")continue;
+                    if(!File.Exists(job.TypographySource))throw new InvalidDataException($"历史缺少{name}页，未找到补页模板");
+                    dynamic template=app.Workbooks.Open(Path.GetFullPath(job.TypographySource!),0,true);
+                    try
+                    {
+                        if(name=="已开票"){template.Worksheets[name].Copy(book.Sheets[1]);addedInvoice=true;}
+                        else template.Worksheets[name].Copy(Type.Missing,book.Sheets[book.Sheets.Count]);
+                    }
+                    finally{template.Close(false);}
+                }
+            }
             // 按导出模式获取将要写入的 sheet 引用：invoiced 写已开票、uninvoiced 写未开票、all 两个都写
             dynamic? s = job.ExportMode!="uninvoiced" ? book.Worksheets["已开票"] : null;
             dynamic? sNo = job.ExportMode!="invoiced" ? book.Worksheets["未开票"] : null;
@@ -51,7 +73,7 @@ internal static class Office
             var month=DateTime.ParseExact(job.Month+"-01","yyyy-MM-dd",CultureInfo.InvariantCulture);int days=DateTime.DaysInMonth(month.Year,month.Month);
             decimal noInvoiceTotal = job.NoInvoices?.Where(n => n.Confirmed).Sum(n => n.Amount) ?? 0m;
             decimal substituteTotal = substitutes.Sum(i => i.Amount);
-            bool overSubstitute = noInvoiceTotal > 0m && substituteTotal > noInvoiceTotal;
+            bool overSubstitute = substituteTotal > noInvoiceTotal;
             // 外层变量：已开票写入块内赋值，return 语句与未开票块共用；uninvoiced 模式保持默认值
             decimal total = 0m;var presentations=new List<(Invoice,float,float)>();var noInvPreviews=new List<(string Path,float Width,float Height)>();int addedColumns=0,noteColumn=0;
             if(s!=null)
@@ -60,7 +82,7 @@ internal static class Office
                     throw new InvalidDataException("已开票表头不符合正式模板");
                 int previousDays=0;for(int row=2;row<40;row++){if(Convert.ToString(s.Cells[row,1].Value2)=="总计")break;previousDays++;}
                 if(previousDays is <28 or >31)throw new InvalidDataException("历史日期区或总计无法确定");
-                if(!job.NewWorkbook)
+                if(!job.NewWorkbook && !addedInvoice)
                 {
                     string rawDate = Convert.ToString(s.Cells[2,1].Value2, CultureInfo.InvariantCulture)!;
                     var history=rawDate.Length==8 && DateTime.TryParseExact(rawDate,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsedDate) ? parsedDate : DateTime.FromOADate(Convert.ToDouble(s.Cells[2,1].Value2));
@@ -84,13 +106,13 @@ internal static class Office
                     s.Cells[days+5, 5].Value2 = "新开票可付金额";
                     s.Cells[days+5, 6].Value2 = (double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
                     s.Cells[days+6, 5].Value2 = "应付款";
-                    s.Cells[days+6, 6].Value2 = (double)decimal.Round(monthly.Sum(i => i.Amount) + AmountMath.EffectiveSubstitute(substituteTotal, noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
+                    s.Cells[days+6, 6].Value2 = (double)decimal.Round(AmountMath.InvoicedPayable(monthly.Sum(i => i.Amount),substituteTotal,noInvoiceTotal), 2, MidpointRounding.AwayFromZero);
                     s.Range[$"F{days+3}:F{days+6}"].NumberFormat = "0.00";
                     s.Rows[days+3].RowHeight = 80; s.Rows[days+4].RowHeight = 40; s.Rows[days+5].RowHeight = 40; s.Rows[days+6].RowHeight = 40;
                 }
                 else
                 {
-                    // 非超额（无无票或替票≤无票）：替票全部有效，保持两行布局；文案由原"应发"统一为"应付款"，公式不变（回归保护金额行为）
+                    // 非超额（替票≤无票）：替票全部有效，保持两行布局；文案由原"应发"统一为"应付款"，公式不变（回归保护金额行为）
                     s.Cells[days+4, 5].Value2 = "应付款";
                     s.Cells[days+4, 6].Formula = $"=SUM(F{days+2}:F{days+3})";
                     s.Range[$"F{days+3}:F{days+4}"].NumberFormat = "0.00";
@@ -170,6 +192,7 @@ internal static class Office
                 app.Calculate();total=Convert.ToDecimal(s.Cells[days+2,6].Value2);
                 // 总计勾稽改用金融口径分级判等：双方按分舍入后精确比较，消除 Excel SUM 的浮点尾差；相差一分及以上仍拒绝
                 if(!BusinessRules.MoneyEquals(total,monthly.Sum(x=>x.Amount)))throw new InvalidDataException("原件金额与月度汇总不一致");
+                WriteContext(s,noteColumn,job.Context);
                 s.Activate();app.ActiveWindow.FreezePanes=false;app.ActiveWindow.SplitColumn=0;app.ActiveWindow.SplitRow=1;app.ActiveWindow.FreezePanes=true;app.ActiveWindow.ScrollRow=1;app.ActiveWindow.Zoom=65;s.Range["A1"].Select();
             }
             if(sNo!=null)
@@ -177,6 +200,7 @@ internal static class Office
                 WriteNoInvoiceSheet(sNo,job,month,days,noInvoiceTotal,substituteTotal,snapshots,noInvPreviews);
                 if(s==null)total=noInvoiceTotal; // 仅导出未开票时，返回的 total 反映未开票总计
             }
+            app.Calculate();
             book.SaveAs(Path.GetFullPath(job.Target),51);
             book.Close(false);book=null;app.Quit();
             double officeSeconds=watch.Elapsed.TotalSeconds;
@@ -196,11 +220,23 @@ internal static class Office
         }
     }
 
+    private static void WriteContext(dynamic sheet,int noteColumn,SettlementContext? context)
+    {
+        if(context==null)return;
+        dynamic cell=sheet.Cells[1,noteColumn+1];
+        string old=Convert.ToString(cell.Value2)??"";
+        if(old.Length>0 && !old.StartsWith(WorkbookPackage.ContextPrefix,StringComparison.Ordinal))
+            throw new InvalidDataException("备注右侧已有其他内容，不能覆盖。请使用正式模板");
+        cell.Value2=WorkbookPackage.ContextPrefix+JsonSerializer.Serialize(context);
+        cell.NumberFormat=";;;";
+        cell.Font.Color=16777215;
+    }
+
     /// <summary>
     /// 写入「未开票」sheet：按（日期,分类）汇总已确认无票金额，写当日小计/总计，
-    /// 尾部写新开票（有效替票额）与应付款（无票应付），并以 OLE 嵌入无票图片、
+    /// 尾部写新开票（替票总额）与应付款（无票应付），并以 OLE 嵌入无票图片、
     /// 用 CW_NOPAY: 前缀 JSON 记录元数据（白字隐藏，超长拆分）。
-    /// 防御性：图片文件缺失不阻断导出；未知类别/非本月记录抛异常由上层统一兜底。
+    /// 图片、类别或月份异常均阻止发布。
     /// </summary>
     private static void WriteNoInvoiceSheet(dynamic sNo,OfficeJob job,DateTime month,int days,decimal noInvoiceTotal,decimal substituteTotal,List<object> snapshots,List<(string Path,float Width,float Height)> noInvPreviews)
     {
@@ -236,8 +272,35 @@ internal static class Office
         sNo.Range[$"B2:F{days+2}"].NumberFormat="0.00";
         // 备注列：把当日已确认无票记录的「备注」（付款方留言等，来自截图识别）写入模板「备注」列（通常为 S 列），
         // 让打印出的报销单也能看到每笔用途说明；按表头「备注」定位列，找不到则跳过（兼容模板变体，不破坏布局）。
-        int noteCol = 0;
-        for (int c = 1; c <= 40; c++) { if (Convert.ToString(sNo.Cells[1, c].Value2) == "备注") { noteCol = c; break; } }
+        // 旧明细的位置随扩列移动。扩列前按源文件的原地址清理旧分块。
+        if(!job.NewWorkbook)
+        {
+            var package=WorkbookPackage.Read(job.Source);
+            var original=WorkbookPackage.TrySheetPart(package,"未开票");
+            if(original!=null)
+                foreach(var cell in WorkbookPackage.Cells(package,original).Where(WorkbookPackage.IsNoInvoiceMeta))
+                    sNo.Range[cell.Key].ClearContents();
+        }
+        var noStarts=new int[4];
+        int noteCol=7;
+        dynamic priorNo=sNo.OLEObjects();
+        for(int i=(int)priorNo.Count;i>=1;i--)priorNo.Item(i).Delete();
+        for(int i=0;i<4;i++)
+        {
+            noStarts[i]=noteCol;
+            int size=(int)sNo.Cells[1,noteCol].MergeArea.Columns.Count;
+            int needed=confirmed.Where(x=>x.Category==Categories[i]).GroupBy(x=>x.Date).Select(g=>g.Count()).DefaultIfEmpty().Max();
+            if(needed>size)
+            {
+                sNo.Cells[1,noteCol].MergeArea.UnMerge();
+                for(int j=size;j<needed;j++)sNo.Columns[noteCol+size].Insert();
+                sNo.Range[sNo.Cells[1,noteCol],sNo.Cells[1,noteCol+needed-1]].Merge();
+                size=needed;
+            }
+            noteCol+=size;
+        }
+        if(Convert.ToString(sNo.Cells[1,noteCol].Value2)!="备注")throw new InvalidDataException("未开票备注列无法定位");
+        WriteContext(sNo,noteCol,job.Context);
         if (noteCol > 0)
         {
             // 对整个备注数据区统一设自动换行（即使某行暂无备注也保持换行属性，回写/打印时多行备注不溢出）；
@@ -252,38 +315,28 @@ internal static class Office
                 var notes = g.Select(x => x.Note).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal).ToList();
                 if (notes.Count == 0) continue;
                 var cell = sNo.Cells[date.Day + 1, noteCol];
+                cell.NumberFormat="@";
                 cell.Value2 = string.Join("\n", notes);
             }
         }
-        // 尾部：Row days+3 新开票=有效替票额；Row days+4 应付款=无票应付（无票-有效替票，下限 0）
+        // 「新开票」显示替票总额。无票应付款仍按有效替票对冲。
         sNo.Cells[days+3,5].Value2="新开票";
-        sNo.Cells[days+3,6].Value2=(double)decimal.Round(AmountMath.EffectiveSubstitute(substituteTotal,noInvoiceTotal),2,MidpointRounding.AwayFromZero);
+        sNo.Cells[days+3,6].Value2=(double)(job.Context?.UnbilledSubstituteDisplay() ?? substituteTotal);
         sNo.Cells[days+4,5].Value2="应付款";
         // 注意参数顺序：NoInvoicePayable(substitute, noInvoice) = max(无票−替票, 0)；超额时替票>无票 → 无票应付为 0
         sNo.Cells[days+4,6].Value2=(double)decimal.Round(AmountMath.NoInvoicePayable(substituteTotal,noInvoiceTotal),2,MidpointRounding.AwayFromZero);
         sNo.Range[$"F{days+3}:F{days+4}"].NumberFormat="0.00";
         sNo.Rows[days+3].RowHeight=80;sNo.Rows[days+4].RowHeight=40;
         // JSON 元数据：序列化已确认无票记录，前缀 CW_NOPAY:，写数据区外单元格（AX 列起），字体白色隐藏；超 32767 拆分多格
-        var json=JsonSerializer.Serialize(confirmed);
-        const string prefix="CW_NOPAY:";const int chunk=30000;const int metaCol=50; // 留余量，Excel 单元格文本上限 32767
-        // 写 meta 前清空第 1 行 AX 列起的残留单元格：源簿（追加/再导出时即上一版导出文件）可能留有
-        // 上一版的旧 CW_NOPAY: 块；当本次记录更少、块数变少时，残留块会被 ReadNoInvoiceMeta 一并拼接
-        // 进 JSON 导致损坏、反序列化返回 null，回读时无票记录（含截图）全部丢失——即用户反馈的「追加
-        // 的无票截图在后续新版导出时消失」。数据区页眉只到 F 列，AX 列起仅存放 meta，清空安全。
-        sNo.Range[sNo.Cells[1,metaCol],sNo.Cells[1,sNo.Columns.Count]].ClearContents();
+        // 不向财务文件泄露本机临时绝对路径。历史按原件哈希恢复。
+        var json=JsonSerializer.Serialize(confirmed.Select(n=>n with{Path=Path.GetFileName(n.Path)}));
+        const int chunk=30000;
+        int metaCol=Math.Max(50,noteCol+2);
         for(int i=0,written=0;written<json.Length;i++,written+=chunk)
         {
-            string piece=prefix+json.Substring(written,Math.Min(chunk,json.Length-written));
+            string piece=WorkbookPackage.NoInvoicePrefix+json.Substring(written,Math.Min(chunk,json.Length-written));
             var cell=sNo.Cells[1,metaCol+i];cell.Value2=piece;cell.Font.Color=16777215; // 白字隐藏
         }
-        // 按模板表头合并区动态算出每个类别的附件预览起始列（镜像已开票 InvoiceLayout 的 starts）：
-        // G=住宿费(7)、H:J=车辆费(8)、K:O=交通票据(11)、P:R=其他费用(16)。
-        // 此前硬编码第 7 列会把所有截图塞进「住宿费」预览列，与记录的实际类别不符。
-        var noStarts=new int[4];int noNext=7;
-        for(int i=0;i<4;i++){noStarts[i]=noNext;noNext+=(int)sNo.Cells[1,noNext].MergeArea.Columns.Count;}
-        // OLE 嵌入无票图片：先清旧对象，再按「日期行 × 类别预览列」排列，同日同类多笔横向错开；缺失图片跳过不阻断
-        dynamic priorNo=sNo.OLEObjects();
-        for(int i=(int)priorNo.Count;i>=1;i--)priorNo.Item(i).Delete();
         int embedSeq=0; // 全局嵌入序号：保证 OLE 对象 Name 唯一，避免同图重复导入（同 Sha256）或空哈希时重名抛「不能设置 OLEObject 的 Name 属性」
         foreach(var g in confirmed.GroupBy(n=>n.Date).OrderBy(g=>g.Key,StringComparer.Ordinal))
         {
@@ -291,7 +344,7 @@ internal static class Office
             var slotByCat=new int[4]; // 每个日期内按类别分别计数横向位置，不同日期互不复用（各在自己的日期行）
             foreach(var pay in g.OrderBy(x=>x.Sha256,StringComparer.Ordinal))
             {
-                if(!File.Exists(pay.Path)){snapshots.Add(new{pay.Sha256,missing=true});continue;}
+                if(!File.Exists(pay.Path))throw new InvalidDataException($"截图缺失，请重新导入：{pay.Origin}");
                 int catIdx=Array.IndexOf(Categories,pay.Category);
                 int baseCol=catIdx>=0?noStarts[catIdx]:7; // 未知类别兜底放第 7 列，避免越界
                 int slot=catIdx>=0?slotByCat[catIdx]++:0;
@@ -314,7 +367,6 @@ internal static class Office
                 obj.Top=(double)cell.Top+((double)cell.Height-(double)obj.Height)/2;
                 obj.Placement=2;// xlMoveAndSize：预览图随单元格移动并调整大小
                 // 记录（源图路径,显示宽,高），供 PatchNoInvoicePreviews 按嵌入顺序替换显示缓存；
-                // 缺失图片已在上方 continue 跳过，noInvPreviews 数量与实际嵌入的 OLE 对象数严格一致。
                 noInvPreviews.Add((pay.Path,(float)(double)obj.Width,(float)(double)obj.Height));
                 snapshots.Add(new{pay.Sha256,row,col=baseCol+slot});
             }

@@ -43,23 +43,32 @@ public static class PrintService
     // Task 6：统一打印管线——发票 PDF + 无票截图混合打印。
     // 逐页渲染并报告进度；token 取消时提前结束作业（已送出的页不撤回）；返回实际送出页数。
     public static async Task<int> PrintAsync(List<string> pdfPaths, List<string> shotPaths, string? printerName, PrintOptions options,
-        IProgress<(int done, int total)>? progress, CancellationToken token)
+        IProgress<(int done, int total)>? progress, CancellationToken token, List<List<DiscoveredFile>>? groups=null, string? printFile=null)
     {
         pdfPaths ??= []; shotPaths ??= [];
-        var copies = Math.Clamp(options.Copies, 1, 99);
+
 
         // 0) 文件存在性校验（CollectPrintPages 是纯函数不碰文件系统，故在此校验）
         if (options.Range != PrintRange.ShotsOnly)
             foreach (var pdf in pdfPaths)
                 if (!File.Exists(pdf)) throw new FileNotFoundException("待打印 PDF 不存在", pdf);
-        if (options.Range != PrintRange.InvoicesOnly)
+        if (options.Range is PrintRange.All or PrintRange.ShotsOnly)
             foreach (var s in shotPaths)
                 if (!File.Exists(s)) throw new FileNotFoundException("待打印截图不存在", s);
 
         // 1) 编排单份页面序列，再按套 collated 展开（保证任何驱动都能正确出份）
-        var oneCopy = CollectPrintPages(pdfPaths, shotPaths, options);
-        var all = new List<PrintPageItem>(oneCopy.Count * copies);
-        foreach (var _ in Enumerable.Range(0, copies)) all.AddRange(oneCopy);
+        List<PrintPageItem> all;
+        if(groups!=null)
+        {
+            foreach(var file in groups.SelectMany(g=>g).Where(f=>Includes(options.Range,f)))
+            {
+                token.ThrowIfCancellationRequested();
+                if(!string.Equals(Invoices.Hash(File.ReadAllBytes(file.Path)),file.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("打印缓存与提取的原件不一致，请重新导入");
+            }
+            all=GroupedPages(groups,options);
+        }
+        else all=GroupedPages([[..pdfPaths.Select(p=>new DiscoveredFile(p,"",[])),..shotPaths.Select(p=>new DiscoveredFile(p,"",[],Kind:FinanceFileKinds.Shot))]],options);
         var total = all.Count;
         if (total == 0) return 0;
 
@@ -74,14 +83,17 @@ public static class PrintService
         Exception? error = null;
         using var doc = new PrintDocument { PrintController = new StandardPrintController() }; // 静默，不弹系统打印对话框
         if (!string.IsNullOrEmpty(target)) doc.PrinterSettings.PrinterName = target;
-        // 单双面：仅当打印机支持时启用双面，不支持则静默回退单面
-        if (options.Duplex && doc.PrinterSettings.CanDuplex) doc.PrinterSettings.Duplex = Duplex.Vertical;
-        // 纸张：按名称匹配打印机支持的纸张，找不到用默认
-        if (!string.IsNullOrEmpty(options.PaperName))
-            foreach (PaperSize ps in doc.PrinterSettings.PaperSizes)
-                if (string.Equals(ps.PaperName, options.PaperName, StringComparison.OrdinalIgnoreCase))
-                { doc.DefaultPageSettings.PaperSize = ps; break; }
-
+        doc.PrinterSettings.Copies=1;
+        if(printFile!=null)
+        {
+            doc.PrinterSettings.PrintToFile=true;
+            doc.PrinterSettings.PrintFileName=Path.GetFullPath(printFile);
+        }
+        if(options.Duplex && !doc.PrinterSettings.CanDuplex)throw new InvalidOperationException("所选打印机不支持双面打印");
+        if(doc.PrinterSettings.CanDuplex)doc.PrinterSettings.Duplex=!options.Duplex?Duplex.Simplex:options.ShortEdge?Duplex.Horizontal:Duplex.Vertical;
+        if(!string.IsNullOrEmpty(options.PaperName))
+            doc.DefaultPageSettings.PaperSize=doc.PrinterSettings.PaperSizes.Cast<PaperSize>().FirstOrDefault(p=>p.PaperName==options.PaperName)
+                ?? throw new InvalidOperationException("所选纸张不可用，请重新选择");
         doc.QueryPageSettings += (_, e) =>
         {
             if (idx >= all.Count || token.IsCancellationRequested) { e.Cancel = true; return; }
@@ -131,12 +143,36 @@ public static class PrintService
 
         token.ThrowIfCancellationRequested();
         if (error != null) throw error;
+        if(done!=total)throw new IOException($"打印作业只完成 {done}/{total} 页");
         return done;
     }
 
     // Task 6：纯函数——把发票 PDF 与无票截图按 options 编排成打印页面序列。
     // pageCount 用于解析 PDF 页数（默认 Preview.GetPageCount；测试可注入 fake 避免碰真实文件）。
     // 不渲染、不打印，仅返回页面描述，便于单元测试验证数量与排序。
+    internal static bool Includes(PrintRange range,DiscoveredFile file) => range switch
+    {
+        PrintRange.InvoicesOnly=>file.Kind is FinanceFileKinds.Invoice or "",
+        PrintRange.SubstitutesOnly=>file.Kind==FinanceFileKinds.Substitute,
+        PrintRange.ShotsOnly=>file.Kind==FinanceFileKinds.Shot,
+        _=>true
+    };
+
+    internal static List<PrintPageItem> GroupedPages(List<List<DiscoveredFile>> groups,PrintOptions options,Func<string,int>? count=null)
+    {
+        var sets=groups.Select(g=>g.Where(f=>Includes(options.Range,f)).ToList())
+            .Select(g=>CollectPrintPages(g.Where(f=>f.Kind!=FinanceFileKinds.Shot).Select(f=>f.Path).ToList(),
+            g.Where(f=>f.Kind==FinanceFileKinds.Shot).Select(f=>f.Path).ToList(),options,count)).Where(set=>set.Count>0).ToList();
+        var pages=new List<PrintPageItem>();
+        for(int i=0;i<Math.Clamp(options.Copies,1,99);i++)
+            foreach(var set in sets)
+            {
+                if(options.Duplex && pages.Count%2!=0)pages.Add(new(false,null,0,null));
+                pages.AddRange(set);
+            }
+        return pages;
+    }
+
     public static List<PrintPageItem> CollectPrintPages(List<string> pdfPaths, List<string> shotPaths, PrintOptions options, Func<string, int>? pageCount = null)
     {
         pageCount ??= Preview.GetPageCount;
@@ -154,7 +190,7 @@ public static class PrintService
         }
 
         // 截图页（范围 All / ShotsOnly 时输出）：按 ShotLayout 分组，每组一页
-        if (options.Range != PrintRange.InvoicesOnly && shotPaths.Count > 0)
+        if (options.Range is PrintRange.All or PrintRange.ShotsOnly && shotPaths.Count > 0)
         {
             int perPage = options.ShotLayout switch
             {
@@ -171,10 +207,18 @@ public static class PrintService
 
     // 统一渲染入口：PDF 页 → PDFium 渲染位图；截图页 → 图片加载或多张网格拼图。
     private static Bitmap RenderPage(PrintPageItem item, int maxEdge)
-        => item.IsImage ? RenderImagePage(item.ImagePaths!) : Preview.RenderToBitmap(item.PdfPath!, item.PdfPage, maxEdge);
+        => item.PdfPath==null && !item.IsImage ? BlankPage() : item.IsImage ? RenderImagePage(item.ImagePaths!) : Preview.RenderToBitmap(item.PdfPath!, item.PdfPage, maxEdge);
 
     // 截图页渲染：单张返回原图克隆（保留原始比例，打印时缩放到页面）；
     // 多张时按 2 列网格拼到白色画布，等比缩放居中，避免拉伸变形。
+    private static Bitmap BlankPage()
+    {
+        var page=new Bitmap(20,30);
+        using var graphics=Graphics.FromImage(page);
+        graphics.Clear(Color.White);
+        return page;
+    }
+
     private static Bitmap RenderImagePage(List<string> imagePaths)
     {
         if (imagePaths.Count == 1)

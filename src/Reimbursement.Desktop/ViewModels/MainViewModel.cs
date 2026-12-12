@@ -47,9 +47,9 @@ public sealed partial class MainViewModel : ObservableObject
     private string _notice = "";
     public string Notice { get => _notice; set { if (Set(ref _notice, value)) Notify(nameof(HasNotice)); } }
     public bool HasNotice => !string.IsNullOrEmpty(Notice);
-    public bool IsEmpty => Invoices.Count == 0;
+    public bool IsEmpty => Invoices.Count == 0 && !HasNoInvoice;
     public bool HasInvoice => SelectedInvoice is not null;
-    public bool CanChangeMonth => !_taskLocked && !IsBusy && !IsCorrecting && !IsAppend && (IsEmpty || Invoices.All(i => i.Status == "非本月"));
+    public bool CanChangeMonth => !_taskLocked && !IsBusy && !IsCorrecting && !IsAppend && (IsEmpty || !HasNoInvoice && Invoices.All(i => i.Status == "非本月"));
     public string MonthHint => CanChangeMonth ? "导入前可选择报销月份" : IsAppend ? "月份来自历史报销单，始终锁定" : "已导入，月份锁定";
     // 方案A：统计不再区分历史/本次——历史票与普通票同等计入已选与合计。
     public int SelectedCount => Invoices.Count(i => i.IsIncluded);
@@ -71,7 +71,7 @@ public sealed partial class MainViewModel : ObservableObject
     // 不动 SelectedCount/EligibleCount/ExcludedCount——导出 Notice(Runtime.cs) 与多处测试依赖其「仅发票」语义；
     // 无票侧直接取 NoInvoicePayments 对应计数：已选=IsIncluded，可报销=IsEligible，未选择=!IsIncluded，与发票同口径。
     public string SummaryText =>
-        $"已选 {SelectedCount + IncludedNoInvoiceCount} 张　·　可报销 {EligibleCount + NoInvoicePayments.Count(r => r.IsEligible)} 张　·　未选择 {ExcludedCount + NoInvoicePayments.Count(r => !r.IsIncluded)} 张";
+        $"已选 {SelectedCount + IncludedNoInvoiceCount} 项　·　可报销 {EligibleCount + NoInvoicePayments.Count(r => r.IsEligible)} 项　·　未选择 {ExcludedCount + NoInvoicePayments.Count(r => !r.IsIncluded)} 项";
     public string TotalLabel => $"应发金额 · {TotalCount} 张";
     private bool _taskLocked;
     public void LockTask() { _taskLocked=true; Refresh(); }
@@ -83,7 +83,11 @@ public sealed partial class MainViewModel : ObservableObject
     public bool CanNavigateAway => !IsBusy && !IsCorrecting && !IsPreviewBusy && !Update.IsDownloading;
     public string NavigationHint => IsBusy ? "正在处理任务，请等待完成，或取消处理并等待结算后再操作。" : IsPreviewBusy ? "正在加载PDF预览，请稍候。" : Update.IsDownloading ? "正在下载更新，请等待完成或取消下载后再操作。" : HasUnexportedContent ? "当前有未导出的内容，操作前将确认是否放弃。" : "返回启动页重新选择公司、年月或历史报销单。";
     // 有票已选 或 无票已纳入 任一满足即可导出；空状态（两者皆无）禁用导出按钮，防御空导出
-    public bool CanExport => !IsBusy && !IsCorrecting && (TotalCount > 0 || IncludedNoInvoiceCount > 0);
+    public bool CanExport => !IsBusy && !IsCorrecting && PendingNoInvoiceCount == 0 && (TotalCount > 0 || IncludedNoInvoiceCount > 0);
+    public bool CanAttemptExport => IsCorrecting || CanExport;
+    public string ExportHint => IsCorrecting ? CorrectionBlockedMessage : PendingNoInvoiceCount > 0
+        ? $"还有 {PendingNoInvoiceCount} 笔无票截图待确认，请确认后再导出报销单"
+        : "主按钮导出全部；右侧箭头选择已开票 / 未开票 / 全部";
     public bool CanImport => !IsBusy && !IsCorrecting;
     public bool CanRemove => !IsBusy && !IsCorrecting && SelectedInvoice is not null;
     public bool HasUnexportedContent => !_exported && !IsEmpty;
@@ -130,7 +134,13 @@ public sealed partial class MainViewModel : ObservableObject
         RetryCommand = new(p => { if(IsDemo)RetryInvoice(p as InvoiceRow ?? SelectedInvoice);else _=RetryRealAsync(p as InvoiceRow ?? SelectedInvoice); }, p => !IsBusy && !IsCorrecting && (p as InvoiceRow ?? SelectedInvoice) is { CanRetry: true });
         CancelCommand = new(_ => CancelProcessing(), _ => IsBusy && !_cancelling);
         // 主按钮无参默认导出全部；下拉项通过 CommandParameter 传入 invoiced/uninvoiced/all
-        ExportCommand = new(p => { var mode=p as string ?? "all"; if(IsDemo)ExportDemo();else ExportRequested?.Invoke(mode); }, _ => CanExport);
+        ExportCommand = new(p =>
+        {
+            if (IsCorrecting) { BlockCorrectionSwitch(); return; }
+            if (IsDemo) ExportDemo();
+            else ExportRequested?.Invoke(p as string ?? "all");
+        }, p => IsCorrecting || CanExport && (p as string != "invoiced" || TotalCount > 0)
+            && (p as string != "uninvoiced" || IncludedNoInvoiceCount > 0));
         ExplainCommand = new(p => Notice = $"演示：{p ?? "查看文件"}。未访问实际文件或目录。");
         ZoomInCommand = new(_ => Zoom += .1, _ => CanPreviewZoom);
         ZoomOutCommand = new(_ => Zoom -= .1, _ => CanPreviewZoom);

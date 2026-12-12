@@ -2,11 +2,11 @@
 
 Windows 本地报销整理工具，采用 C# / .NET 10 / WPF / WPF UI。导入电子发票 PDF、ZIP 或文件夹，核对、勾选后导出包含 PDF 原件的月度 Excel 报销单。
 
-当前版本：0.3.0（preview 通道）。支持异常票人工纠正及购方信息补录、住宿消费日期确认，修改留痕并重新校验；提供财务平台（报销单处理、年终奖/劳务报酬/水利基金测算、税收分类编码查询）。扫描件OCR和发票联网验真不在范围内；99.9%整票正确率尚未通过独立验收。
+当前版本：0.3.1（stable 通道）。支持异常票人工纠正及购方信息补录、住宿消费日期确认，修改留痕并重新校验；提供财务平台（报销单处理、年终奖/劳务报酬/水利基金测算、税收分类编码查询）。扫描件OCR和发票联网验真不在范围内；99.9%整票正确率尚未通过独立验收。单页财务文件的本文件应付展示及一项无票类别界面自检仍有待修复或复核，详见本版发布说明与验证记录。
 
 ## 下载与运行
 
-历史发布包从本仓库 Releases 获取；当前 0.3.0 本地 Preview 文件位于 `artifacts/release/preview/ReimbursementAssistant-0.3.0-win-x64.exe`，正式版位于 `artifacts/release/stable/ReimbursementAssistant-0.3.0-win-x64.exe`，均未上传。Windows x64 上直接运行，无需另装 .NET。导出需要 Excel 或 WPS 桌面版；首次运行会释放本地依赖缓存。识别结果见 [0.2.9 验证报告](docs/recognition-validation-0.2.9.zh-CN.md)，最新变更见 [0.3.0 发布说明](docs/release-notes-0.3.0.md)。
+从本仓库 Releases 下载 0.3.1 Windows x64 正式版。无需另装 .NET；导出需要 Excel 或 WPS 桌面版，首次运行会释放本地依赖缓存。识别结果见 [0.2.9 验证报告](docs/recognition-validation-0.2.9.zh-CN.md)，本次变更见 [0.3.1 发布说明](docs/release-notes-0.3.1.md)。
 
 ![主界面演示](docs/images/main-window-demo.png)
 
@@ -20,7 +20,7 @@ Windows 本地报销整理工具，采用 C# / .NET 10 / WPF / WPF UI。导入�
 - **水利基金测算**：水利建设基金计算。
 - **商品税收分类编码查询**：内置 4719 条编码基线，支持编码/名称/简称/同义词模糊搜索、大类筛选、双击复制编码；数据来源为国家税务总局税收分类编码表（快审计整理发布），仅供参考，开票以电子发票服务平台为准。
 
-### 报销单处理扩展（开发分支 feature/finance-noinvoice-print，尚未发布）
+### 报销单处理扩展（0.3.1）
 
 在「报销单处理」基础上扩展（已通过桌面自检与 EngineChecks 全量验证，实体打印效果留待现场验证）：
 

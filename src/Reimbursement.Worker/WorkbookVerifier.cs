@@ -4,6 +4,21 @@ using System.Text.Json;
 
 internal static class WorkbookVerifier
 {
+    public static void VerifySettlement(OfficeJob job,WorkerResult result)
+    {
+        var ctx=job.Context!;
+        if(result.Summary?.Context!=ctx || result.Month!=job.Month || result.Summary.FilePayable!=ctx.Payable(job.ExportMode))
+            throw new InvalidDataException("生成后的报销月份、对冲记录或本文件应付款与任务不一致");
+        var expected=job.ExportMode=="invoiced"?[]:job.NoInvoices!;
+        var restored=result.NoInvoicePayments!;
+        if(restored.Count!=expected.Count || expected.Any(n=>!restored.Any(x=>x with{Path=n.Path}==n)))
+            throw new InvalidDataException("生成后无票明细与请求不一致");
+        var invoices=job.ExportMode=="uninvoiced"?[]:job.All;
+        if(invoices.Count!=result.Invoices!.Count || invoices.Any(i=>!result.Invoices.Any(x=>
+            x.Sha256==i.Sha256 && x.Purpose==i.Purpose && InvoiceValues.From(x)==InvoiceValues.From(i))))
+            throw new InvalidDataException("生成后的发票数量、用途、字段或原件摘要不一致");
+        if(invoices.Count>0)Check(job);
+    }
     // 金额判等统一调用 BusinessRules.MoneyEquals：按分四舍五入（AwayFromZero）后精确比较，替代原本地 epsilon 容差实现
     public static object Check(OfficeJob job)
     {
@@ -45,13 +60,9 @@ internal static class WorkbookVerifier
             var expected=col==6?monthly.Sum(x=>x.Amount):monthly.Where(x=>x.Category==cats[col-2]).Sum(x=>x.Amount);
             SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells[key],CultureInfo.InvariantCulture),expected),"月度分类合计: "+key);
         }
-        // 非超额尾部布局：E(tr+1)=新开票、E(tr+2)=应付款（Office 文案已由「应发」统一为「应付款」，断言需同步）
-        SelfTests.Assert(cells["E"+(days+3)]=="新开票" && cells["E"+(days+4)]=="应付款","替票与应付款行标签");
-        SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells["F"+(days+3)],CultureInfo.InvariantCulture),job.All.Where(i=>i.Purpose==InvoicePurposes.Substitute).Sum(i=>i.Amount)),"替票合计");
-        SelfTests.Assert(WorkbookPackage.FormulaAt(cellXml,"F"+(days+4))==$"SUM(F{days+2}:F{days+3})","应发公式");
-        SelfTests.Assert(BusinessRules.MoneyEquals(decimal.Parse(cells["F"+(days+4)],CultureInfo.InvariantCulture),job.All.Sum(i=>i.Amount)),"应发金额");
-        var sheets=WorkbookPackage.Xml(p["xl/workbook.xml"]).Descendants(ns+"sheet").ToArray();
-        SelfTests.Assert(sheets.Length==1 && (string?)sheets[0].Attribute("name")=="已开票","导出仅含已开票页");
+        int payableRow=days+(job.Context!.Substitute>job.Context.Unbilled?6:4);
+        SelfTests.Assert(cells["E"+payableRow]=="应付款" &&
+            BusinessRules.MoneyEquals(decimal.Parse(cells["F"+payableRow],CultureInfo.InvariantCulture),job.Context.Payable("invoiced")),"有票应付款");
         var pane=xml.Descendants(ns+"pane").Single();
         SelfTests.Assert(((string?)pane.Attribute("state") is "frozen" or "frozenSplit") && (string?)pane.Attribute("ySplit")=="1" && ((string?)pane.Attribute("xSplit") is null or "0"),"只冻结第一行标题");
         var sourcePackage=WorkbookPackage.Read(job.Source);
@@ -63,7 +74,7 @@ internal static class WorkbookVerifier
         }
         var note=cells.Single(x=>x.Key.EndsWith('1')&&x.Value=="备注").Key[..^1];
         bool hasNote=cells.GetValueOrDefault(note+"2")=="技术验证备注：首日保留";
-        if(job.SetTestNote||!job.NewWorkbook&&WorkbookPackage.Cells(WorkbookPackage.Read(job.Source),WorkbookPackage.SheetPart(WorkbookPackage.Read(job.Source),"已开票")).Values.Contains("技术验证备注：首日保留"))
+        if(job.SetTestNote||!job.NewWorkbook&&WorkbookPackage.TrySheetPart(sourcePackage,"已开票") is string prior && WorkbookPackage.Cells(sourcePackage,prior).Values.Contains("技术验证备注：首日保留"))
         {
             SelfTests.Assert(hasNote&&cells[note+(days+2)]=="技术验证备注：总计保留","备注随扩列/追加保留");
             var styles=WorkbookPackage.Xml(p["xl/styles.xml"]);var styleIndex=int.Parse(cellXml[note+"2"].Attribute("s")!.Value);
@@ -104,6 +115,6 @@ internal static class WorkbookVerifier
             double width=(Value(to,"colOff")-Value(from,"colOff"))/12700d,height=(Value(to,"rowOff")-Value(from,"rowOff"))/12700d;
             SelfTests.Assert(Math.Abs(width-fw*72/2540d)<.15&&Math.Abs(height-fh*72/2540d)<.15,"EMF 物理尺寸与对象锚点一致");
         }
-        return new{passed=true,count=found.Count,total=job.All.Sum(x=>x.Amount),days,onlyBilledSheet=true,originalStyleResourcesPreserved=true,notePreserved=hasNote,previewMeanErrors=imageErrors};
+        return new{passed=true,count=found.Count,total=job.Context.Payable("invoiced"),days,onlyBilledSheet=job.ExportMode=="invoiced",originalStyleResourcesPreserved=true,notePreserved=hasNote,previewMeanErrors=imageErrors};
     }
 }

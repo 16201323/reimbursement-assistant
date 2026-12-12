@@ -98,7 +98,7 @@ public partial class App : Application
                 text += await Checks.GitHubUpdateChecks.RunAsync();
                 text += await Checks.PackagingChecks.RunAsync();
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                text += Checks.StartupChecks.Run(e.Args.Contains("--capture"));
+                text += await Checks.StartupChecks.RunAsync(e.Args.Contains("--capture"));
                 var main = new MainWindow();
                 var update = new Views.UpdateWindow(main.Model);
                 main.Show(); update.Show();
@@ -110,6 +110,8 @@ public partial class App : Application
                 update.Close(); main.Close();
                 text += "PASS 主窗口、预览和更新窗口 XAML 实例化与布局\n";
                 text += Checks.FinanceChecks.Run(e.Args.Contains("--capture"));
+                if(Environment.GetEnvironmentVariable("SETTLEMENT_TEST_DIR") is string dir)
+                    text += await Checks.SettlementChecks.RunAsync(dir, e.Args.Contains("--capture"));
                 text += await Checks.PdfPreviewChecks.RunAsync();
                 text += Checks.FinanceNavigationChecks.Run();
                 // 无票报销自检：乱序/空态防御（Review Focus 6）

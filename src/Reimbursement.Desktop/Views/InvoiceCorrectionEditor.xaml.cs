@@ -19,6 +19,11 @@ public partial class InvoiceCorrectionEditor : UserControl
     {
         if (DataContext is InvoiceCorrectionForm form && !string.IsNullOrEmpty(form.Reason)) form.Validate();
     }
+    internal void FocusDate()
+    {
+        ConsumptionDate.BringIntoView();
+        if (ConsumptionDate.Focus()) ConsumptionDate.SelectAll();
+    }
     public void FocusError() { ErrorSummary.Focus(); ErrorSummary.BringIntoView(); }
     private void Editor_KeyDown(object sender, KeyEventArgs e)
     {

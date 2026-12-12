@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 
 internal static class RecognitionCorrections
 {
@@ -40,22 +39,12 @@ internal static class RecognitionCorrections
         try { var invoice = Invoices.Parse(input); return new(InvoiceValues.From(invoice), "请对照PDF原件核对。住宿归属日可人工确认。", input.Sha256); }
         catch (InvalidDataException ex)
         {
-            var document = RecognitionDocument.Read(input.Path); RecognitionIdentity.CheckIndependentInvoices(document);
-            var page = document.Pages[0]; var kind = RecognitionInvoices.Kind(page);
-            var numbers = RecognitionIdentity.Numbers(page.Header + "\n" + page.HeaderStream);
-            string number = numbers.Length == 1 ? numbers[0] : "";
-            var header = page.Lines.FirstOrDefault(l => l.Text.Contains("项目名称") && l.Text.Contains("金额"));
-            string party = kind == "铁路电子客票" ? page.Text : header == null ? "" : page.Region(0, header.Y + 3, page.Width / 2, page.Height * .82);
-            string Capture(string source, string pattern) => Regex.Match(source, pattern).Groups[1].Value;
-            string buyer = Capture(party, kind == "铁路电子客票" ? @"购买方名称[:：](.+?)(?:统一社会信用代码|纳税人识别号)" : @"名称[:：]([^\r\n]+)");
-            string tax = Capture(party, @"(?:统一社会信用代码(?:/纳税人识别号)?|纳税人识别号)[:：]([A-Z0-9]+)");
-            var issuedMatch = Regex.Match(page.Header + page.HeaderStream, @"开票日期[:：]?(\d{4})年(\d{1,2})月(\d{1,2})日");
-            string issued = issuedMatch.Success ? $"{issuedMatch.Groups[1].Value}-{int.Parse(issuedMatch.Groups[2].Value):00}-{int.Parse(issuedMatch.Groups[3].Value):00}" : "";
-            string gross = Capture(page.Text, @"小写\)[:：]?[¥￥](\d+(?:,\d{3})*\.\d{2})(?!\d)");
-            decimal.TryParse(gross, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount);
-            // 降级提取的价税合计仅来自票面“小写¥”正则，未经项目明细勾稽；在说明中明确标注，
-            // 提示该金额仅供核对参考，保存时仍以重新识别/勾稽结果为准（不放宽识别规则）
-            return new(new(number, Capture(page.Header, @"发票代码[:：]?(\d{10,12})(?!\d)"), issued, issued, "", amount, buyer, tax, ""), ex.Message + "；价税合计为降级提取，未经明细勾稽，保存时以重新识别结果为准", input.Sha256);
+            var partial = RecognitionInvoices.InspectPartial(input);
+            if (partial == null) throw;
+            var values = new InvoiceValues(partial.Number ?? "", partial.Code ?? "", partial.IssueDate ?? "",
+                partial.Date ?? partial.IssueDate ?? "", partial.Category ?? "", partial.Amount ?? 0m,
+                partial.Buyer ?? "", partial.TaxNumber ?? "", partial.Subtype ?? "");
+            return new(values, ex.Message + "；已读字段供核对，保存时会重新校验原件和金额。", input.Sha256);
         }
     }
 }

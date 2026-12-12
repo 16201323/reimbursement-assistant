@@ -44,13 +44,36 @@ internal static class WorkbookPackage
         try{return SheetPart(p,name);}catch{return null;}
     }
     // 读取未开票 sheet 的 CW_NOPAY: 前缀单元格，拼接去前缀后反序列化为无票记录列表。
-    // 找不到未开票 sheet、无前缀单元格或解析失败均返回 null（兼容旧版报销单，不报错）。
+    // 无页或无记录时由调用方判断旧版。损坏的记录必须显式报错。
+    public const string NoInvoicePrefix="CW_NOPAY:";
+    internal static bool IsNoInvoiceMeta(KeyValuePair<string,string> cell) =>
+        cell.Value.StartsWith(NoInvoicePrefix,StringComparison.Ordinal) &&
+        System.Text.RegularExpressions.Regex.IsMatch(cell.Key,@"^[A-Z]+1$");
     public static List<NoInvoicePayment>? ReadNoInvoiceMeta(Dictionary<string,byte[]> p)
     {
         var sheet=TrySheetPart(p,"未开票");if(sheet==null)return null;
-        var raw=string.Concat(Cells(p,sheet).Where(kv=>kv.Value.StartsWith("CW_NOPAY:")).OrderBy(kv=>kv.Key).Select(kv=>kv.Value["CW_NOPAY:".Length..]));
-        if(raw.Length==0)return null;
-        try{return JsonSerializer.Deserialize<List<NoInvoicePayment>>(raw);}catch{return null;}
+        var pieces=Cells(p,sheet).Where(IsNoInvoiceMeta)
+            .OrderBy(kv=>kv.Key.Length).ThenBy(kv=>kv.Key,StringComparer.Ordinal).ToArray();
+        if(pieces.Length==0)return null;
+        var raw=string.Concat(pieces.Select(kv=>kv.Value[NoInvoicePrefix.Length..]));
+        try{return JsonSerializer.Deserialize<List<NoInvoicePayment>>(raw) ?? throw new InvalidDataException("无票明细为空，无法核验");}
+        catch(JsonException ex){throw new InvalidDataException("无票明细数据损坏，请从原任务重新导出",ex);}
+    }
+    public const string ContextPrefix="CW_SETTLE:";
+    public static SettlementContext? Context(Dictionary<string,string> cells)
+    {
+        var rows=cells.Where(k=>k.Value.StartsWith(ContextPrefix,StringComparison.Ordinal)
+            && System.Text.RegularExpressions.Regex.IsMatch(k.Key,@"^[A-Z]+1$")).ToArray();
+        if(rows.Length==0)return null;
+        try
+        {
+            if(rows.Length!=1)throw new InvalidDataException("对冲记录重复");
+            var data=JsonSerializer.Deserialize<SettlementContext>(rows[0].Value[ContextPrefix.Length..])
+                ?? throw new InvalidDataException("对冲记录为空");
+            data.Validate();
+            return data;
+        }
+        catch(JsonException ex){throw new InvalidDataException("对冲记录损坏，请重新导出",ex);}
     }
     static string Resolve(string part,string target)=>new Uri(new Uri("https://xlsx.local/"+part),target).AbsolutePath.TrimStart('/');
     public static string RelPart(string sheet)=>Path.GetDirectoryName(sheet)!.Replace('\\','/')+"/_rels/"+Path.GetFileName(sheet)+".rels";
@@ -126,7 +149,7 @@ internal static class WorkbookPackage
     /// 未开票截图预览后处理（镜像 PatchPreviews）：
     /// OLE 嵌入时 DisplayAsIcon=true 只生成默认图标显示缓存，这里把每个 OLE 对象 objectPr
     /// 关联的 .emf 显示缓存替换为原始截图的预览 EMF，使单元格内显示图片小预览而非附件图标。
-    /// 原件仍保留在 xl/embeddings 供回读端 RecoverNoInvoicePayments 提取；对象按嵌入顺序与入参一一对应。
+    /// 原件仍保留在 xl/embeddings 供回读端按原件摘要匹配；对象按嵌入顺序与入参一一对应。
     /// 单张图片生成失败（截图损坏等）抛异常由上层兜底，避免静默产出空预览。
     /// </summary>
     public static void PatchNoInvoicePreviews(string file,List<(string Path,float Width,float Height)> objects)

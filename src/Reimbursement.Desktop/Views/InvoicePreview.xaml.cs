@@ -19,7 +19,7 @@ public partial class InvoicePreview : UserControl
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(Fit));
     }
     private void ModelChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)
-    {if(e.PropertyName==nameof(MainViewModel.Zoom)&&!_applyingFit)_fitMode=false; if(e.PropertyName==nameof(MainViewModel.PreviewImage)){_fitMode=true;Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(Fit));} if(e.PropertyName==string.Empty && Model?.IsCorrecting != _editingVisible) { _editingVisible=Model?.IsCorrecting==true; Dispatcher.BeginInvoke(new Action(()=> { if(_editingVisible)DetailsToggle.IsChecked=true; Details_Toggled(this,new RoutedEventArgs()); if(_editingVisible)CorrectionEditor.BringIntoView(); })); }}
+    {if(e.PropertyName==nameof(MainViewModel.Zoom)&&!_applyingFit)_fitMode=false; if(e.PropertyName==nameof(MainViewModel.PreviewImage)){_fitMode=true;Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(Fit));} if(e.PropertyName==string.Empty && Model?.IsCorrecting != _editingVisible) { _editingVisible=Model?.IsCorrecting==true; Dispatcher.BeginInvoke(new Action(()=> { if(_editingVisible)DetailsToggle.IsChecked=true; Details_Toggled(this,new RoutedEventArgs()); if(_editingVisible)CorrectionEditor.FocusDate(); })); }}
     private async void Correct_Click(object sender, RoutedEventArgs e)
     {
         if(Model is {} vm) await vm.BeginCorrectionAsync();

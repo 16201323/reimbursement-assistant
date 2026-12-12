@@ -14,6 +14,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private GridLength _lastListWidth = new(1.8, GridUnitType.Star), _lastPreviewWidth = new(1, GridUnitType.Star);
     private bool _allowClose;
     private bool _correctionSwitchDialogOpen;
+    private bool _exportDialogOpen;
+    private Action? _afterExport;
     private DispatcherOperation? _pendingIssuesDialog;
     // 无票预览交互（滚轮缩放/左键拖动平移/适合窗口）状态字段，逻辑与有票预览 InvoicePreview 对齐
     private Point? _noInvPanStart;
@@ -33,19 +35,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             if(Views.AppDialog.Show(this,$"确定从本任务移除“{row.FileName}”？\n原始文件不会删除。","移除发票",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK)Model.RemoveInvoice(row);
         };
-        Model.CorrectionSwitchBlocked += () =>
-        {
-            if (_correctionSwitchDialogOpen) return;
-            _correctionSwitchDialogOpen = true;
-            try { Views.AppDialog.Show(this, "请先保存当前纠正，或点击“取消纠正”，再切换发票预览。", "请先完成纠正", MessageBoxButton.OK, MessageBoxImage.Information); }
-            finally { _correctionSwitchDialogOpen = false; Dispatcher.BeginInvoke(new Action(() => InvoiceGrid.SelectedItem = Model.SelectedInvoice)); }
-        };
+        Model.CorrectionSwitchBlocked += ShowCorrectionBlocked;
         Model.ImportRequested += ImportRequested;
         Model.AppendRequested += AppendRequested;
         Model.ExportRequested += ExportRequested;
         Model.ExportStarted += () => { _pendingIssuesDialog?.Abort();_pendingIssuesDialog=null;_errorsWindow?.Close(); };
-        Model.ExportCompleted += (path,elapsed)=>{ new Views.ExportCompletedWindow(path,elapsed){Owner=this}.ShowDialog(); ReactivateOwner(); };
-        Model.ExportFailed += message => Views.AppDialog.Show(this,message,"报销单导出失败",MessageBoxButton.OK,MessageBoxImage.Error);
+        Model.ExportCompleted += (path, elapsed) => ShowExportResult(() =>
+        { new Views.ExportCompletedWindow(path, elapsed, Model.LastExportSummary) { Owner = this }.ShowDialog(); ReactivateOwner(); });
+        Model.ExportFailed += message => ShowExportResult(() => Views.AppDialog.Show(this, message, "报销单导出失败", MessageBoxButton.OK, MessageBoxImage.Error));
         // 降低打扰：异常窗口已打开时由其自身订阅集合变化静默刷新，不再重开/抢焦点；仅未打开时才弹出
         Model.IssuesChanged += () => { if(!IsVisible)return; if(_errorsWindow is {IsVisible:true})return; _pendingIssuesDialog?.Abort();_pendingIssuesDialog=Dispatcher.BeginInvoke(new Action(()=>{_pendingIssuesDialog=null;Errors_Click(this,new RoutedEventArgs());})); };
         // 无票预览：换图时自动适合窗口；用户手动缩放后退出适合模式
@@ -138,17 +135,58 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if(Model.HasUnexportedContent&&Views.AppDialog.Show(this,"载入历史报销单将替换当前未导出任务。是否继续？","继续已有报销单",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
         var dialog=new Microsoft.Win32.OpenFileDialog{Filter="Excel 报销单|*.xlsx"};var ok=dialog.ShowDialog(this)==true;ReactivateOwner();if(ok)await Model.ReadHistoryAsync(dialog.FileName);
     }
-    private async void ExportRequested(string mode)
+    private void ConfirmNext(object sender,KeyEventArgs e)
+    {
+        if(e.Key!=Key.Enter || e.IsRepeat)return;
+        e.Handled=true;
+        Model.ConfirmAndAdvance();
+        if(Model.SelectedNoInvoice!=null)NoInvoiceGrid.ScrollIntoView(Model.SelectedNoInvoice);
+        AmountEditor.Focus();AmountEditor.SelectAll();
+    }
+    private void ShowCorrectionBlocked()
+    {
+        if (_correctionSwitchDialogOpen) return;
+        _correctionSwitchDialogOpen = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                InvoiceGrid.SetCurrentValue(DataGrid.SelectedItemProperty, Model.SelectedInvoice);
+                PurposeTabs.SetCurrentValue(TabControl.SelectedIndexProperty, Model.PurposeIndex);
+                if (Model.IsCorrecting)
+                    Views.AppDialog.Show(this, MainViewModel.CorrectionBlockedMessage, "请先完成纠正", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            finally { _correctionSwitchDialogOpen = false; }
+        }));
+    }
+    private void ShowExportResult(Action show)
+    {
+        if (_exportDialogOpen) _afterExport = show;
+        else show();
+    }
+    internal void ExportWithProgress(string target, string mode)
+    {
+        if (!Model.CanExport || _exportDialogOpen) return;
+        var dialog = new Views.ExportProgressWindow(Model, () => Model.ExportAsync(target, mode)) { Owner = this };
+        _exportDialogOpen = true;
+        try { dialog.ShowDialog(); }
+        finally { _exportDialogOpen = false; }
+        var result = _afterExport;
+        _afterExport = null;
+        result?.Invoke();
+    }
+    private void ExportRequested(string mode)
     {
         if(!Model.CanExport)return;
-        if(Model.EmptySideWarning.Length>0 && Views.AppDialog.Show(this,Model.EmptySideWarning+"\n是否确认无须填写并继续导出？","请检查报销内容",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
+        if(Model.PartialHistoryWarning is string warning && Views.AppDialog.Show(this,warning+"\n仍按本次凭证导出吗？","单页追加",MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
+        if(mode!="uninvoiced" && Model.EmptySideWarning.Length>0 && Views.AppDialog.Show(this,Model.EmptySideWarning+"\n是否确认无须填写并继续导出？","请检查报销内容",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
         // 文件名样式：报销单_(已开票/未开票/全部)_年月；新建导出不加时间戳，追加模式仍加时间戳避免覆盖。
         var suffix=mode switch{"invoiced"=>"已开票","uninvoiced"=>"未开票",_=>"全部"};
         var baseName=$"报销单_{suffix}_{Model.Year:D4}{Model.Month:D2}";
         var fileName=Model.IsAppend?$"{baseName}_{DateTime.Now:yyyyMMddHHmm}.xlsx":$"{baseName}.xlsx";
         var dialog=new Microsoft.Win32.SaveFileDialog{Filter="Excel 报销单|*.xlsx",FileName=fileName,OverwritePrompt=true};
         var ok=dialog.ShowDialog(this)==true;ReactivateOwner();
-        if(ok)await Model.ExportAsync(dialog.FileName,mode);
+        if(ok)ExportWithProgress(dialog.FileName, mode);
     }
     private Window? _errorsWindow;
     private void Errors_Click(object sender, RoutedEventArgs e)

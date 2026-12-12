@@ -11,7 +11,7 @@ internal static class FinanceTotalRow
         if (sheet is null) return null;
         // A 列值为「总计」的单元格地址形如 A32；去掉列字母 A 即得行号（与 RestoreTypography 内联口径一致）。
         var match = WorkbookPackage.Cells(package, sheet)
-            .SingleOrDefault(x => x.Value == "总计" && Regex.IsMatch(x.Key, @"^A\d+$"));
-        return match.Key is null ? null : int.Parse(match.Key[1..]);
+            .Where(x => x.Value.Trim() == "总计" && Regex.IsMatch(x.Key, @"^A\d+$")).Take(2).ToArray();
+        return match.Length == 1 ? int.Parse(match[0].Key[1..]) : null;
     }
 }

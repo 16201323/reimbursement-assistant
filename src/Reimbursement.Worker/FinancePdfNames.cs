@@ -40,7 +40,17 @@ internal static class FinancePdfNames
                     var rightParty = p.Region(p.Width * .5, header.Y + 3, p.Width, p.Height * .82);
                     candidates.AddRange(Regex.Matches(rightParty, @"名称[:：]([^\r\n]+)").Select(m => m.Groups[1].Value));
                 }
-                candidates.AddRange(p.Lines.SelectMany(l => Regex.Matches(l.Text, @"(?:销售方名称|销方名称|售票单位|开票单位)[:：]([^\r\n]+)").Select(m => m.Groups[1].Value)));
+                if (header == null && p.Lines.Any(l => RecognitionInvoices.HasItemHeading(l.Text) && l.Text.Contains("税额")))
+                {
+                    var gross = p.Lines.FirstOrDefault(l => l.Text.Contains("价税合计") && l.Text.Contains("小写"));
+                    if (gross != null)
+                    {
+                        string party = p.Region(0, 0, p.Width * .565, gross.Y - 3);
+                        candidates.AddRange(Regex.Matches(party, @"名称[:：]([^\r\n]+)").Select(m => m.Groups[1].Value));
+                    }
+                }
+                candidates.AddRange(p.Lines.SelectMany(l => Regex.Matches(l.Text,
+                    @"(?:销售方名称|销方名称|售票单位|开票单位|填开单位)[:：]([^\r\n]+?)(?=填开日期|\r?$)", RegexOptions.Multiline).Select(m => m.Groups[1].Value)));
                 if ((known?.Recognition?.Kind ?? page.Header).Contains("铁路"))
                     candidates.AddRange(p.Lines.SelectMany(l => Regex.Matches(l.Text, @"中国铁路[^:：\s]{1,60}?(?:有限责任公司|有限公司)").Select(m => m.Value)));
             }

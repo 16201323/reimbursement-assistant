@@ -87,6 +87,28 @@ internal static class EngineChecks
         SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.VoidSubstitute(50m,100m),0m),"对冲：替票未超额无作废");
         SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.NoInvoicePayable(50m,100m),50m),"对冲：部分覆盖时无票应付=无票-替票");
         SelfTests.Assert(BusinessRules.MoneyEquals(AmountMath.InvoicedPayable(1000m,150m,100m)+AmountMath.NoInvoicePayable(150m,100m),AmountMath.TotalPayable(1000m,100m)),"对冲：有票应付+无票应付恒等于总应付");
+        var rng = new Random(20261212);
+        int mismatch = 0;
+        for (int i=0;i<100000;i++)
+        {
+            long a=rng.NextInt64(0,100000000), s=rng.NextInt64(0,100000000), n=rng.NextInt64(0,100000000);
+            decimal invoiced=a/100m, substitute=s/100m, noInvoice=n/100m;
+            if (AmountMath.EffectiveSubstitute(substitute,noInvoice)*100!=Math.Min(s,n)
+                || AmountMath.VoidSubstitute(substitute,noInvoice)*100!=Math.Max(s-n,0)
+                || AmountMath.InvoicedPayable(invoiced,substitute,noInvoice)*100!=a+Math.Min(s,n)
+                || AmountMath.NoInvoicePayable(substitute,noInvoice)*100!=Math.Max(n-s,0)
+                || AmountMath.TotalPayable(invoiced,noInvoice)*100!=a+n
+                || AmountMath.InvoicedPayable(invoiced,substitute,noInvoice)+AmountMath.NoInvoicePayable(substitute,noInvoice)!=AmountMath.TotalPayable(invoiced,noInvoice)) mismatch++;
+        }
+        SelfTests.Assert(mismatch==0,"十万组整数分对照");
+        SelfTests.Assert(AmountMath.InvoicedPayable(24m,27.15m,0m)==24m && AmountMath.VoidSubstitute(27.15m,0m)==27.15m,"无票为零，替票全部无效");
+        var layout = new SettlementContext(SettlementContext.CurrentVersion, Guid.NewGuid().ToString("N"), "all", "2026-12",
+            5426.82m, 340.90m, 83.86m, null);
+        SelfTests.Assert(layout.UnbilledSubstituteDisplay() == 340.90m && layout.Payable("uninvoiced") == 0m &&
+            layout.Payable("all") == 5510.68m &&
+            (layout with { Version = SettlementContext.LegacyVersion }).UnbilledSubstituteDisplay() == 83.86m,
+            "未开票新开票显示替票总额，结算与旧协议读取兼容");
+        SelfTests.Assert(!AmountMath.TryPayment("1.005",out _) && !AmountMath.TryPayment("1.000",out _),"金额精度上限两位小数");
         // discover 图片模式（无票报销导入）：仅收集 jpg/png/jpeg/heic，非图片静默跳过且不进异常列表；压缩包内图片同样被解压收集
         var imgDir=Path.Combine(request.WorkDirectory,"img-scan");Directory.CreateDirectory(imgDir);
         File.WriteAllBytes(Path.Combine(imgDir,"a.jpg"),[1,2,3]);
@@ -169,7 +191,7 @@ internal static class EngineChecks
                         SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "E14"), 40m), "未开票：7-13 其他费用写入 E14=40"); protoPassed++;
                         SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + tr), 100m), "未开票：总计 F=无票合计 100"); protoPassed++;
                         SelfTests.Assert(cNo.GetValueOrDefault("E" + (tr + 1)) == "新开票", "未开票：E(tr+1)=新开票"); protoPassed++;
-                        SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + (tr + 1)), 100m), "未开票：新开票 F=有效替票 100"); protoPassed++;
+                        SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + (tr + 1)), 100m), "未开票：新开票 F=替票总额 100"); protoPassed++;
                         SelfTests.Assert(cNo.GetValueOrDefault("E" + (tr + 2)) == "应付款", "未开票：E(tr+2)=应付款"); protoPassed++;
                         SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNo, "F" + (tr + 2)), 0m), "未开票：应付款 F=无票应付 0"); protoPassed++;
                         // 需求：导出未开票报销单时，把截图识别的备注写入可见「备注」列；按表头定位列，不硬编码列号
@@ -210,13 +232,17 @@ internal static class EngineChecks
                             var xDup = WorkbookPackage.Xml(pDup[sheetDup]);
                             int dupOle = xDup.Descendants(WorkbookPackage.M + "oleObject").Select(o => (string?)o.Attribute("shapeId") ?? o.Attribute(WorkbookPackage.R + "id")!.Value).Distinct().Count();
                             SelfTests.Assert(dupOle == 3, $"同图重复：OLE 嵌入对象数=3（实际 {dupOle}）——同图也应各自嵌入"); protoPassed++;
-                            // 回读：新命名 NOPAY_<Sha256>_<序号> 能正确剥离序号、按 Sha256 匹配恢复元数据（记录数/金额勾稽）
-                            var recDup = WorkerOperations.RecoverNoInvoicePayments(pDup, request.WorkDirectory);
-                            SelfTests.Assert(recDup != null && recDup.Count == 3, "同图重复：回读恢复 3 条记录（新命名兼容）"); protoPassed++;
-                            if (recDup != null) SelfTests.Assert(BusinessRules.MoneyEquals(recDup.Sum(n => n.Amount), 90m), "同图重复：回读金额合计=90"); protoPassed++;
+                            var counted = WorkerOperations.Run(new("finance-summarize", request.WorkDirectory, File: targetDup));
+                            SelfTests.Assert(counted.Summary is { Partial: true, NoInvoiceAmount: 90m, TotalPayable: null }
+                                && counted.Summary.ScreenshotIssues.Count == 6 && counted.Summary.Discrepancies.Count == 0,
+                                "财务单页即使数量和总计一致，截图摘要不符仍记录异常"); protoPassed++;
+                            bool rejected = false;
+                            try { WorkerOperations.ReadHistory(new("history", request.WorkDirectory, File: targetDup)); }
+                            catch (InvalidDataException) { rejected = true; }
+                            SelfTests.Assert(rejected, "员工历史回读仍检查截图摘要"); protoPassed++;
                         }
                         // Task 5 RED：历史回读恢复无票记录 + 勾稽 + OLE 图片提取补 Path + 旧版兼容
-                        var recovered = WorkerOperations.RecoverNoInvoicePayments(pNo, request.WorkDirectory);
+                        var recovered = WorkerOperations.Run(new("finance-summarize",request.WorkDirectory,File:targetNo)).NoInvoicePayments;
                         SelfTests.Assert(recovered != null, "回读：uninvoiced 文件恢复出无票记录"); protoPassed++;
                         if (recovered != null)
                         {
@@ -237,7 +263,7 @@ internal static class EngineChecks
                         }
                         // 旧版兼容：invoiced 导出文件无未开票 sheet → 返回 null（不报错）
                         var pOver = WorkbookPackage.Read(targetOver);
-                        SelfTests.Assert(WorkerOperations.RecoverNoInvoicePayments(pOver, request.WorkDirectory) == null, "回读：无未开票 sheet 时返回 null（旧版兼容）"); protoPassed++;
+                        SelfTests.Assert(WorkbookPackage.ReadNoInvoiceMeta(pOver) == null, "回读：无未开票 sheet 时返回 null（旧版兼容）"); protoPassed++;
                         // Task 6 Step 1：all 模式导出——已开票与未开票两 sheet 共存，超额布局与未开票布局同时正确，对冲金额跨 sheet 一致
                         var targetAll = Path.Combine(request.WorkDirectory, "proto-all.xlsx");
                         Office.Export(new OfficeJob("excel", protoTpl, targetAll, "2025-07", new() { monthlyA, subOver }, new() { "25329116804002796156", "SUB001" }, assetsA, true, Patch: false, NoInvoices: noList, ExportMode: "all"));
@@ -252,12 +278,12 @@ internal static class EngineChecks
                             // 已开票超额布局（替票 150 > 无票 100）：未开票金额/新开票可付金额/应付款三行
                             SelfTests.Assert(cAll.GetValueOrDefault("E" + (tr + 2)) == "未开票金额" && cAll.GetValueOrDefault("E" + (tr + 3)) == "新开票可付金额" && cAll.GetValueOrDefault("E" + (tr + 4)) == "应付款", "all：已开票超额三行存在"); protoPassed++;
                             SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cAll, "F" + (tr + 3)), 100m), "all：已开票新开票可付金额=有效替票 100"); protoPassed++;
-                            // 未开票布局：总计 + 新开票(有效替票) + 应付款(无票应付)
+                            // 未开票布局：总计 + 新开票(替票总额) + 应付款(无票应付)
                             SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoAll, "F" + tr), 100m), "all：未开票总计=无票合计 100"); protoPassed++;
-                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoAll, "F" + (tr + 1)), 100m), "all：未开票新开票=有效替票 100"); protoPassed++;
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoAll, "F" + (tr + 1)), 150m), "all：未开票新开票=替票总额 150"); protoPassed++;
                             SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cNoAll, "F" + (tr + 2)), 0m), "all：未开票应付款=无票应付 0"); protoPassed++;
-                            // 跨 sheet 一致：有效替票金额（已开票可付 == 未开票新开票）
-                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cAll, "F" + (tr + 3)), Amt(cNoAll, "F" + (tr + 1))), "all：两 sheet 有效替票金额一致"); protoPassed++;
+                            // 两页「新开票」显示同一笔替票总额。
+                            SelfTests.Assert(BusinessRules.MoneyEquals(Amt(cAll, "F" + (tr + 1)), Amt(cNoAll, "F" + (tr + 1))), "all：两 sheet 替票总额一致"); protoPassed++;
                             // 总应付勾稽：有票应付 + 无票应付 = 有票 + 无票（220 + 100）
                             decimal invoicedPayable = Amt(cAll, "F" + (tr + 4));
                             decimal noInvoicePayable = Amt(cNoAll, "F" + (tr + 2));
@@ -280,7 +306,7 @@ internal static class EngineChecks
                                 SelfTests.Assert(BusinessRules.MoneyEquals(s.SubstituteAmount, expSub), "summarize(all)：替票合计(票面) 预期=" + expSub + " 实际=" + s.SubstituteAmount); protoPassed++;
                                 SelfTests.Assert(BusinessRules.MoneyEquals(s.NoInvoiceAmount, expNo), "summarize(all)：无票合计 预期=100 实际=" + s.NoInvoiceAmount); protoPassed++;
                                 SelfTests.Assert(BusinessRules.MoneyEquals(s.VoidSubstitute, AmountMath.VoidSubstitute(expSub, expNo)), "summarize(all)：作废替票口径 实际=" + s.VoidSubstitute); protoPassed++;
-                                SelfTests.Assert(BusinessRules.MoneyEquals(s.TotalPayable, AmountMath.TotalPayable(expInv, expNo)), "summarize(all)：总应付口径 实际=" + s.TotalPayable); protoPassed++;
+                                SelfTests.Assert(s.Discrepancies.Any(d => d.Field.Contains("新开票")), "summarize(all)：替票按票面金额对比新开票行"); protoPassed++;
                                 SelfTests.Assert(s.ScreenshotIssues.Count == 0, "summarize(all)：截图 hash 与 meta 一致 实际=" + s.ScreenshotIssues.Count); protoPassed++;
                                 SelfTests.Assert(s.Discrepancies.Count > 0, "summarize(all)：票面≠单元格时抓到差异 实际=" + s.Discrepancies.Count); protoPassed++;
                             }
@@ -289,7 +315,7 @@ internal static class EngineChecks
                         // （本机无 WPS，Review Focus 2 的 WPS 路径需手动验证；Excel 路径必须自动通过）
                         var targetCross = Path.Combine(request.WorkDirectory, "proto-uninvoiced-resaved.xlsx");
                         Office.ResaveByExcel(targetNo, targetCross);
-                        var recCross = WorkerOperations.RecoverNoInvoicePayments(WorkbookPackage.Read(targetCross), request.WorkDirectory);
+                        var recCross = WorkerOperations.Run(new("finance-summarize",request.WorkDirectory,File:targetCross)).NoInvoicePayments;
                         SelfTests.Assert(recCross != null && recCross.Count == 2, "交叉另存：Excel 重存后无票记录不丢（2 条）"); protoPassed++;
                         if (recCross != null)
                         {
@@ -344,7 +370,7 @@ internal static class EngineChecks
                                 SelfTests.Assert(BusinessRules.MoneyEquals(s.InvoicedAmount, 0m), "summarize(noonly)：无 PDF 正常票=0 实际=" + s.InvoicedAmount); protoPassed++;
                                 SelfTests.Assert(BusinessRules.MoneyEquals(s.SubstituteAmount, 0m), "summarize(noonly)：无 PDF 替票=0 实际=" + s.SubstituteAmount); protoPassed++;
                                 SelfTests.Assert(BusinessRules.MoneyEquals(s.NoInvoiceAmount, 100m), "summarize(noonly)：无票合计=100 实际=" + s.NoInvoiceAmount); protoPassed++;
-                                SelfTests.Assert(BusinessRules.MoneyEquals(s.TotalPayable, 100m), "summarize(noonly)：总应付=100 实际=" + s.TotalPayable); protoPassed++;
+                                SelfTests.Assert(s.TotalPayable==100m, "summarize(noonly)：总应付=100 实际=" + s.TotalPayable); protoPassed++;
                                 SelfTests.Assert(s.ScreenshotIssues.Count == 0, "summarize(noonly)：截图 hash 一致 实际=" + s.ScreenshotIssues.Count); protoPassed++;
                                 SelfTests.Assert(s.Discrepancies.Count == 0, "summarize(noonly)：单元格与 JSON 一致无差异 实际=" + s.Discrepancies.Count); protoPassed++;
                             }
@@ -367,7 +393,7 @@ internal static class EngineChecks
             // 入库文件应标注形态：模板同时含已开票 + 未开票页 → 两个标志均为 true
             SelfTests.Assert(scanTpl.Files![0].HasInvoiced && scanTpl.Files[0].HasNoInvoice, "finance-scan：入库文件标注 HasInvoiced/HasNoInvoice 形态");
         }
-        return new(Target:"44 项业务/配置检查通过" + protoNote);
+        return new(Target:"48 项业务/配置检查通过" + protoNote);
     }
 }
 

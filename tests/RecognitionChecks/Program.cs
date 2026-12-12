@@ -38,7 +38,7 @@ if (args.Length == 1 && args[0] == "--subtypes")
     Console.WriteLine("PASS 子类合并、选项排序、通行停车映射及旧名称兼容"); return 0;
 }
 
-var output = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../artifacts/recognition-checks"));
+var output = Environment.GetEnvironmentVariable("RECOGNITION_TEST_OUTPUT") ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../artifacts/recognition-checks"));
 Directory.CreateDirectory(output);
 var results = new List<object>(); int failures = 0;
 void Check(string name, Action action)
@@ -47,7 +47,7 @@ void Check(string name, Action action)
     catch (Exception ex) { failures++; results.Add(new { name, passed = false, error = ex.Message }); Console.WriteLine("FAIL " + name + ": " + ex.Message); }
 }
 void Expect(bool value, string message) { if (!value) throw new Exception(message); }
-string Make(string name, string[]? items = null, string buyer = "测试购买公司", string tax = "91340102MAKN8GLW7H", bool passenger = false, string title = "电子发票（普通发票）", string note = "", string destination = "酒店停车场", bool header = true, string? secondNumber = null, bool continuation = false, decimal gross = 100m, bool fuel = false, string date = "2026-12-03", bool wrap = false, string? reference = null, bool conflictingNumber = false, int? nights = null)
+string Make(string name, string[]? items = null, string buyer = "测试购买公司", string tax = "91340102MAKN8GLW7H", bool passenger = false, string title = "电子发票（普通发票）", string note = "", string destination = "酒店停车场", bool header = true, string? secondNumber = null, bool continuation = false, decimal gross = 100m, bool fuel = false, string date = "2026-12-03", bool wrap = false, string? reference = null, bool conflictingNumber = false, int? nights = null, string treatmentText = "免税", string taxAsterisk = "***", double totalLabelOffset = 0, bool split = false, int headerShift = 0, int detailShift = 0, bool conflict = false, string[]? railLines = null)
 {
     var pages = new List<List<object[]>>();
     void Page(string number, int pageNumber)
@@ -55,6 +55,13 @@ string Make(string name, string[]? items = null, string buyer = "测试购买公
         var content = new List<object[]>(); pages.Add(content);
         void Put(string value, double x, double y) { if (value.Length > 0) content.Add([value, x, y]); }
         Put(title, 250, 560); Put("发票号码：" + number, 550, 540); Put("开票日期：2026年12月07日", 550, 520);
+        if (railLines != null)
+        {
+            Put("电子客票号：123456789112345", 40, 400);
+            Put("购买方名称：" + buyer + "统一社会信用代码：" + tax, 40, 145);
+            for (int i = 0; i < railLines.Length; i++) Put(railLines[i], 40, 370 - i * 22);
+            return;
+        }
         if (fuel) Put("成品油", 40, 535);
         if (reference != null) Put((conflictingNumber ? "发票号码：" : "原发票号码：") + reference, 40, 510);
         Put("购买方信息", 20, 480); Put("销售方信息", 440, 480);
@@ -65,11 +72,15 @@ string Make(string name, string[]? items = null, string buyer = "测试购买公
         {
             Put("项目名称", 40, 390);
             if (nights != null) { Put("单位", 260, 390); Put("数量", 360, 390); Put("晚", 260, 365); Put(nights.Value.ToString(), 360, 365); }
-            Put("金额", 540, 390); Put("税率/征收率", 630, 390); Put("税额", 760, 390);
+            Put("金额", 540, 390 + headerShift); Put("税率/征收率", 630, 390); Put("税额", 760, 390);
             var names = items ?? ["*生产生活服务*房费"];
-            for (int i = 0; i < names.Length; i++) { Put(wrap ? names[i][..^1] : names[i], 40, 365 - i * 20); Put(((continuation ? 50m : 100m) / names.Length).ToString("F2"), 540, 365 - i * 20); Put("免税", 630, 365 - i * 20); Put("***", 760, 365 - i * 20); }
+            for (int i = 0; i < names.Length; i++) { Put(wrap ? names[i][..^1] : names[i], 40, 365 - i * 20); Put(((continuation ? 50m : 100m) / names.Length).ToString("F2"), 540, 365 + detailShift - i * 20); Put(treatmentText, 630, 365 - i * 20); Put(taxAsterisk, 760, 365 - i * 20); }
             if (wrap) Put(names[^1][^1..], 40, 350 - (names.Length - 1) * 20);
-            Put("合计", 40, 290); Put("￥100.00", 540, 290); Put("***", 760, 290);
+            // 合计标签可相对金额行偏移（模拟部分发票把标签与金额渲染在基线略有偏差的两行）
+            if (split) { Put("合",40,290); Put("计",50,286); }
+            else Put("合计", 40, 290 + totalLabelOffset);
+            if (conflict) Put("￥900.00",540,295);
+            Put("￥100.00", 540, 290); Put(taxAsterisk, 760, 290);
         }
         if (passenger)
         {
@@ -81,6 +92,10 @@ string Make(string name, string[]? items = null, string buyer = "测试购买公
         if (continuation) Put($"第{pageNumber}页/共2页", 600, 60);
     }
     Page("26300000000000000001", 1); if (secondNumber != null || continuation) Page(secondNumber ?? "26300000000000000001", 2);
+    return MakePdf(name, pages);
+}
+string MakePdf(string name, List<List<object[]>> pages)
+{
     var path = Path.Combine(output, name + ".pdf");
     var start = new ProcessStartInfo("python") { RedirectStandardInput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
     start.ArgumentList.Add("-X"); start.ArgumentList.Add("utf8");
@@ -98,6 +113,11 @@ void Reject(string path, string fragment)
     try { Parse(path); throw new Exception("错误放行，应拒绝：" + fragment); }
     catch (InvalidDataException ex) { Expect(ex.Message.Contains(fragment), "失败原因应含" + fragment + "，实际：" + ex.Message); }
 }
+Check("备注中的项目名称不属于表头",()=>Expect(Parse(Make("noteHeader",note:"项目名称:合规测试")).Amount==100,"备注污染表头"));
+Check("合计错位九点",()=>Expect(Parse(Make("offset9",totalLabelOffset:-9)).Amount==100,"错位金额"));
+Check("合计断字",()=>Expect(Parse(Make("splitLabel",split:true)).Amount==100,"断字金额"));
+Check("表头与项目金额各自错行",()=>Expect(Parse(Make("shiftColumns",headerShift:4,detailShift:4)).Amount==100,"错行金额"));
+Check("相邻冲突合计不可放行",()=>Reject(Make("duplicateAmount",totalLabelOffset:-4,conflict:true),"合计"));
 Check("房费认定住宿", () => Expect(Parse(Make("room")).Category == "住宿费", "房费被错归其他"));
 Check("住宿费认定住宿", () => Expect(Parse(Make("stay", ["*生产生活服务*住宿费"])).Category == "住宿费", "住宿费被错归其他"));
 Check("行程停车场不影响打车", () => { var i = Parse(Make("taxi", ["*交通运输服务*客运服务费"], passenger: true)); Expect(i.Category == "交通票据" && i.Date == "2026-12-03", "行程污染分类或日期错误"); });
@@ -118,8 +138,106 @@ Check("财务命名失败票仍独立提取可确认字段", () =>
 Check("缺失购方名称拒绝", () => Reject(Make("no-buyer", buyer: ""), "购买方名称"));
 Check("缺失购方税号不得取卖方税号", () => Reject(Make("no-tax", tax: ""), "购买方税号"));
 Check("异常税号长度拒绝", () => Reject(Make("short-tax", tax: "123456"), "购买方税号"));
+Check("购买方两项缺失时保留其余已读字段", () =>
+{
+    var path = Make("partial-without-buyer", buyer: "", tax: "");
+    Reject(path, "购买方名称栏未读到内容；购买方税号栏未读到内容");
+    var input = new InputPdf(path, "test", Invoices.Hash(File.ReadAllBytes(path)));
+    var partial = RecognitionInvoices.TryInspectPartial(input);
+    Expect(partial is { Number: { Length: 20 }, IssueDate: "2026-12-07", Amount: 100m, Category: "住宿费", Buyer: null, TaxNumber: null },
+        "失败后丢失可读字段或填入未读值");
+    var draft = RecognitionCorrections.Inspect(input);
+    Expect(draft.Values.Number == partial!.Number && draft.Values.Amount == 100m && draft.Values.Category == "住宿费"
+        && draft.Values.Subtype == "住宿",
+        "人工纠正未带入相同的待核对字段");
+});
 Check("未知模板不能默认通用", () => Reject(Make("unknown", title: "普通业务凭证"), "票面"));
+string MakeAir(string name, string total = "CNY1065.00", string taxNumber = "91340102MAKN8GLW7H",
+    string status = "正常", string? secondFlight = null, string number = "26300000000000000031")
+{
+    // Monetary and journey cells follow the layout in Ministry of Finance figure 6-21.
+    List<object[]> cells =
+    [
+        ["电子发票（航空运输电子客票行程单）", 250, 560], ["国内国际标识：国内", 40, 540],
+        ["开票状态：" + status, 633, 540], ["发票号码：" + number, 625, 522, 8],
+        ["旅客姓名", 40, 484], ["有效身份证件号码", 222, 484], ["签注", 480, 484],
+        ["测试旅客", 40, 467], ["000000********1234", 222, 467],
+        ["承运人", 215, 441], ["航班号", 272, 441], ["座位等级", 322, 441],
+        ["日期", 391, 441], ["时间", 453, 441], ["客票级别/客票类别", 502, 441],
+        ["自：北京", 40, 420], ["测试航空", 210, 420], ["CZ3128", 269, 420, 7], ["E", 337, 420],
+        ["2026年12月05日", 375, 420, 6], ["15:55", 451, 420], ["ABCD", 504, 420],
+        ["至：长沙", 40, 393],
+        ["票价", 217, 330], ["燃油附加费", 301, 330], ["增值税税率", 389, 330],
+        ["增值税税额", 476, 330], ["民航发展基金", 565, 330], ["其他税费", 665, 330], ["合计", 754, 330],
+        ["CNY912.84", 218, 314, 7], ["CNY18.35", 302, 314, 7], ["9%", 390, 314],
+        ["CNY83.81", 477, 314, 7], ["CNY50.00", 566, 314, 7], ["CNY0", 666, 314, 7], [total, 755, 314, 7],
+        ["电子客票号码：7840000000012", 40, 283], ["保险费：25.00", 752, 283],
+        ["填开单位：测试航空有限公司", 269, 259], ["填开日期：2026年12月07日", 640, 259],
+        ["购买方名称：合肥诚纬科技有限公司", 40, 220], ["统一社会信用代码/纳税人识别号：" + taxNumber, 410, 220],
+        ["合成测试票，仅用于软件测试", 40, 180]
+    ];
+    if (secondFlight != null)
+        cells.AddRange([["CZ3129", 269, 393, 7], ["E", 337, 393], [secondFlight, 375, 393, 6], ["10:55", 451, 393]]);
+    return MakePdf(name, [cells]);
+}
+Check("财政部票样版式识别航空行程单，税额入合计而保险费独立", () =>
+{
+    var path = MakeAir("air-ministry");
+    var invoice = Parse(path);
+    Expect(invoice is { Amount: 1065m, Date: "2026-12-05", IssueDate: "2026-12-07", DateSource: "乘机日期", Category: "交通票据" }
+        && invoice.Recognition?.Subtype == "航空乘机" && invoice.Recognition.Items.Single().TaxAmount == 83.81m,
+        "航空汇总、税额、乘机日期或类别错误");
+    Expect(BusinessRules.Validate(invoice, new AppSettings().Companies.Single(), "2026-12") == "可报销", "诚纬当月航空行程单无法纳入");
+    Expect(FinancePdfNames.Read(path, invoice).Seller == "测试航空有限公司", "填开单位未用于财务命名");
+});
+Check("航空行程单合计少一分拒绝", () => Reject(MakeAir("air-bad-total", total: "CNY1064.99"), "合计与"));
+Check("航空行程单同月多航段按首程日期", () =>
+    Expect(Parse(MakeAir("air-same-month", secondFlight: "2026年12月03日")).Date == "2026-12-03", "首程日期错误"));
+Check("航空行程单跨月需确认", () => Reject(MakeAir("air-cross-month", secondFlight: "2026年11月30日"), "跨月"));
+Check("航空行程单已红冲拒绝", () => Reject(MakeAir("air-red", status: "已红冲"), "红"));
+Check("航空行程单缺税号仍保留金额和乘机日期", () =>
+{
+    var path = MakeAir("air-no-tax", taxNumber: "");
+    Reject(path, "购买方税号");
+    var partial = RecognitionInvoices.TryInspectPartial(new(path, "test", Invoices.Hash(File.ReadAllBytes(path))));
+    Expect(partial is { Amount: 1065m, Date: "2026-12-05", TaxNumber: null }, "航空失败票字段未保留");
+});
 Check("标题铁路但结构不符拒绝", () => Reject(Make("false-rail", title: "电子发票（铁路电子客票）"), "铁路"));
+string MakeRefund(string name, params string[] lines) =>
+    Make(name, title: "电子发票（铁路电子客票）", railLines: lines);
+Check("铁路退票费同时有退票日期也使用原开车日期", () =>
+{
+    var invoice = Parse(MakeRefund("rail-refund-date", "退票费：￥2.00", "退票日期：2026年11月30日", "2026年12月01日10:30开"));
+    Expect(invoice is { Amount: 2m, Date: "2026-12-01", DateSource: "原开车日期", Category: "交通票据" },
+        "退票费或归属日期错误");
+});
+Check("铁路退票费归属取跨月原开车日期", () =>
+{
+    var invoice = Parse(MakeRefund("rail-refund-issued", "退票费：￥2.00", "2026年11月30日10:30开"));
+    Expect(invoice is { Amount: 2m, Date: "2026-11-30", IssueDate: "2026-12-07", DateSource: "原开车日期" }, "退票费未按跨月原开车日归属");
+});
+Check("铁路退票费缺原开车日期不使用开票日期", () =>
+    Reject(MakeRefund("rail-refund-no-travel", "退票费：￥2.00"), "原开车日期"));
+Check("铁路退票费读取带标签的原乘车日期", () =>
+    Expect(Parse(MakeRefund("rail-refund-labeled-travel", "退票费：￥2.00", "原乘车日期：2026年11月30日")).Date == "2026-11-30",
+        "漏读明确标注的原乘车日期"));
+Check("铁路退票费原开车日期矛盾时拒绝", () =>
+    Reject(MakeRefund("rail-refund-date-conflict", "退票费：￥2.00", "原乘车日期：2026年11月30日", "2026年12月01日10:30开"), "原开车日期存在冲突"));
+Check("手动纠正不能把铁路退票费改到开票日", () =>
+{
+    var invoice = Parse(MakeRefund("rail-refund-manual-date", "退票费：￥2.00", "2026年11月30日10:30开"));
+    var input = new InputPdf(invoice.Path, invoice.Origin, invoice.Sha256);
+    var edit = InvoiceValues.From(invoice) with { Date = invoice.IssueDate };
+    try
+    {
+        RecognitionCorrections.Apply(input, new(edit, "回归测试使用开票日期"));
+        throw new Exception("人工纠正错误采用开票日");
+    }
+    catch (InvalidDataException ex) { Expect(ex.Message.Contains("原开车日期"), ex.Message); }
+});
+Check("铁路退票费与票价冲突拒绝", () => Reject(MakeRefund("rail-refund-conflict", "退票费：￥2.00", "票价：￥24.00"), "同时存在票价和退票费"));
+Check("铁路退票费为零拒绝", () => Reject(MakeRefund("rail-refund-zero", "退票费：￥0.00"), "退票费必须为正数"));
+Check("铁路负数退款拒绝", () => Reject(MakeRefund("rail-refund-negative", "退票费：￥-2.00"), "铁路退票费"));
 Check("缺少项目结构拒绝", () => Reject(Make("no-items", header: false), "项目"));
 // 通用兜底后，合法“*大类*明细”但大类未覆盖的项目不再失败，归其他商品或服务
 Check("未知大类项目兜底归其他商品或服务", () => { var i = Parse(Make("unknown-item", ["*未定义类别*不明确费用"])); Expect(i.Category == "其他费用" && i.Recognition?.Subtype == "其他商品或服务", "未知大类未兜底归其他商品或服务"); });
@@ -129,9 +247,19 @@ Check("独立多条混合费用整体归其他", () => Expect(Parse(Make("mixed"
 Check("交通泛称无业务依据兜底归其他费用", () => { var i = Parse(Make("generic-transport", ["*交通运输服务*客运服务费"])); Expect(i.Category == "其他费用" && i.Recognition?.Subtype == "其他商品或服务", "无依据客运费被误认交通票据或未兜底"); });
 Check("备注伪铁路不能改票种", () => Expect(Parse(Make("rail-in-note", ["*生产生活服务*餐饮费"], note: "电子客票号：12345，铁路电子客票")).Category == "其他费用", "备注触发铁路分支"));
 Check("后页独立发票拒绝", () => Reject(Make("two-invoices", secondNumber: "26300000000000000002"), "含多张发票"));
+Check("含多张独立发票时不生成单票的待核对字段", () =>
+{
+    var path = Make("partial-two-invoices", secondNumber: "26300000000000000002");
+    var input = new InputPdf(path, "test", Invoices.Hash(File.ReadAllBytes(path)));
+    Expect(RecognitionInvoices.TryInspectPartial(input) is null, "多张独立发票被合并成了单票信息");
+});
 Check("同号完整票重复页面拒绝避免重复项目", () => Reject(Make("repeat-page", secondNumber: "26300000000000000001"), "重复"));
 Check("同票明确分页完整提取并核对全票金额", () => { var i = Parse(Make("continuation", continuation: true)); Expect(i.Pages == 2 && i.Amount == 100m && i.Category == "住宿费", "同票续页被拒或重复金额"); });
 Check("金额勾稽不一致拒绝", () => Reject(Make("bad-gross", gross: 99m), "不一致"));
+// 回归：免税/零税率发票的税额列与合计行税额显示为单个星号（*）而非 *** 时必须能识别（电信服务等票种）
+Check("免税单星税额仍可识别", () => { var i = Parse(Make("tax-single-star", taxAsterisk: "*", treatmentText: "*")); Expect(i.Amount == 100m && i.Category == "住宿费" && i.Recognition!.Items[0].TaxAmount == null, "单星免税票识别失败：" + JsonSerializer.Serialize(i)); });
+// 回归：部分发票把「合计」标签与金额渲染在基线略有偏差（>行合并容差）的两行，需合并后识别合计行
+Check("合计标签与金额拆行仍可识别", () => { var i = Parse(Make("total-split", totalLabelOffset: -5)); Expect(i.Amount == 100m && i.Category == "住宿费", "合计行拆行识别失败：" + JsonSerializer.Serialize(i)); });
 Check("成品油标识与餐饮冲突拒绝", () => Reject(Make("fuel-food", ["*生产生活服务*餐饮费"], fuel: true), "冲突"));
 Check("明确入住日期优先", () => Expect(Parse(Make("stay-date", note: "入住日期：2026年11月30日")).Date == "2026-11-30", "没有采用入住首日"));
 Check("明确消费日期优先", () => Expect(Parse(Make("food-date", ["*生产生活服务*餐饮费"], note: "消费日期：2026-12-02")).Date == "2026-12-02", "没有采用消费日期"));
@@ -197,6 +325,27 @@ Check("购方名称税号均缺失可人工补录并保留空原值", () =>
     var result = RecognitionCorrections.Apply(input, new(draft.Values with { Buyer = "合肥诚纬科技有限公司", TaxNumber = "91340102MAKN8GLW7H", Category = "住宿费", Subtype = "住宿" }, "人工补录购方名称及税号"));
     Expect(result.Correction?.AutomaticValues?.Buyer == "" && result.Correction.AutomaticValues.TaxNumber == "", "票面空原值未保留");
     Expect(RecognitionCorrections.Revalidate(result).Buyer == result.Buyer, "重放丢失补录字段");
+});
+Check("按报销费用类别纠正并重放", () =>
+{
+    var path = Make("manual-category");
+    var input = new InputPdf(path, "test", Invoices.Hash(File.ReadAllBytes(path)));
+    var draft = RecognitionCorrections.Inspect(input);
+    var result = RecognitionCorrections.Apply(input, new(draft.Values with { Category = "其他费用", Subtype = "", Date = "2026-12-03" }, "确认费用类别"));
+    Expect(result.Category=="其他费用" && result.Correction?.AutomaticValues?.Subtype=="住宿", "类别或原始识别子类丢失");
+    Expect(RecognitionCorrections.Revalidate(result).Category==result.Category, "费用类别不能重放");
+});
+Check("直接按类别纠正也要核对旅客运输和成品油", () =>
+{
+    foreach (var path in new[] { Make("manual-passenger-guard", ["*交通运输服务*客运服务费"], passenger:true), Make("manual-fuel-guard", ["*石油制品*汽油"], fuel:true) })
+    {
+        var input = new InputPdf(path, "test", Invoices.Hash(File.ReadAllBytes(path)));
+        var draft = RecognitionCorrections.Inspect(input);
+        var valid = RecognitionCorrections.Apply(input, new(draft.Values with { Subtype = "" }, "保持原票业务类别"));
+        Expect(RecognitionCorrections.Revalidate(valid).Category==draft.Values.Category, "正确的票面类别不能保存");
+        try { RecognitionCorrections.Apply(input, new(draft.Values with { Category = "其他费用", Subtype = "" }, "试改类别")); throw new Exception("违反票面类别的修改错误放行"); }
+        catch (InvalidDataException ex) { Expect(ex.Message.Contains("明确业务结构"), ex.Message); }
+    }
 });
 Check("人工金额不能突破原件勾稽", () =>
 {

@@ -37,6 +37,7 @@ internal static class FinanceNavigationChecks
             Wpf.Ui.Appearance.ApplicationThemeManager.Apply(Wpf.Ui.Appearance.ApplicationTheme.Light, Wpf.Ui.Controls.WindowBackdropType.None, false);
             Click(financial[0], "财务平台");
             access = Application.Current.Windows.OfType<FinanceAccessWindow>().Single(w => w.IsVisible);
+            Check(!financial[0].IsVisible, "返回财务平台后关闭报销单处理页");
             access.UpdateLayout();
             var canvas = (SolidColorBrush)Application.Current.FindResource("CanvasBrush");
             var background = (access.Content as Panel)?.Background as SolidColorBrush;
@@ -44,15 +45,17 @@ internal static class FinanceNavigationChecks
                 "关闭平台后从业务页重开，主题变化后仍有深色内容背景");
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                access.Close(); Click(financial[0], "财务平台");
+                Click(access, "报销单处理");
+                var activeFinance = Application.Current.Windows.OfType<FinanceWindow>().Single(w => w.IsVisible);
+                access.Close();
+                Click(activeFinance, "财务平台");
                 access = Application.Current.Windows.OfType<FinanceAccessWindow>().Single(w => w.IsVisible);
                 access.UpdateLayout();
                 if ((access.Content as Panel)?.Background is not SolidColorBrush brush || brush.Color != canvas.Color ||
                     !((FrameworkElement)access.FindName("FinanceEntries")).IsVisible)
                     throw new InvalidOperationException("财务平台连续重开失去背景或功能入口");
             }
-            Check(true, "业务窗口保持打开时连续关闭重开平台三次，背景与入口均正常");
-            foreach (var window in financial) window.Close();
+            Check(true, "连续三次往返业务页和财务平台，背景与入口均正常");
             var returned = false;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
             timer.Tick += (_, _) =>

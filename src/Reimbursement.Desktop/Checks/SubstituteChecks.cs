@@ -40,7 +40,7 @@ internal static class SubstituteChecks
             Assert(vm.SelectedInvoice.Status=="识别失败"&&vm.CanCorrect,"识别失败替票可人工纠正");
             await vm.BeginCorrectionAsync();Assert(vm.IsCorrecting,"替票失败草稿打开");
             vm.ActivePurpose=InvoicePurposes.Monthly;Assert(vm.ActivePurpose==InvoicePurposes.Substitute&&vm.IsCorrecting,"未保存纠正不能切换页签");
-            var form=vm.CorrectionForm!;form.Buyer=hotel.Buyer;form.TaxNumber=hotel.TaxNumber;form.Subtype="住宿";form.Date=hotel.Date;form.Reason="替票回归：对照票面补录购方";
+            var form=vm.CorrectionForm!;form.Buyer=hotel.Buyer;form.TaxNumber=hotel.TaxNumber;form.Category="住宿费";form.Date=hotel.Date;form.Reason="替票回归：对照票面补录购方";
             await vm.SaveCorrectionAsync();
             Assert(!vm.IsCorrecting&&vm.SelectedInvoice?.Status=="可报销"&&vm.SelectedInvoice.Purpose==InvoicePurposes.Substitute,"替票失败纠正保留用途并重新判断");
             Assert(!vm.CanCorrect,"纠正通过后替票恢复只读");

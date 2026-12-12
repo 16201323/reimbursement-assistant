@@ -51,6 +51,22 @@ internal sealed record RecognitionLine(IReadOnlyList<RecognitionGlyph> Glyphs)
 
 internal sealed record RecognitionPage(int Number, double Width, double Height, IReadOnlyList<RecognitionGlyph> Glyphs)
 {
+    // 单页等比缩放不应改变同一票的行、列判断。保留原 Glyphs 供字段取证。
+    public double Unit
+    {
+        get
+        {
+            var heights=Glyphs.Select(g=>g.Top-g.Y).Where(h=>h>0 && double.IsFinite(h)).Order().ToArray();
+            double nominal=Width/84.2;
+            return heights.Length==0 ? nominal : Math.Clamp(heights[heights.Length/2]*1.2,nominal*.8,nominal*1.3);
+        }
+    }
+    public RecognitionPage Canonical()
+    {
+        if(Width<=0 || Height<=0)return this;
+        double scale=600/Width;
+        return new(Number,600,Height*scale,Glyphs.Select(g=>new RecognitionGlyph(g.Text,g.X*scale,g.Y*scale,g.Right*scale,g.Top*scale)).ToArray());
+    }
     public static string Normalize(string value) => Regex.Replace(value.Normalize(NormalizationForm.FormKC), @"\s+", "");
     public IReadOnlyList<RecognitionLine> Lines => Rows(Glyphs);
     public static IReadOnlyList<RecognitionLine> Rows(IEnumerable<RecognitionGlyph> glyphs)

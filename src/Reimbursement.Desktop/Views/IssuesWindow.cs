@@ -233,6 +233,15 @@ internal sealed class IssuesWindow : Window
         // 「定位到列表」仅对发票列表类页签（月度/替票）有意义：无票数据在独立网格、通用异常无对应列表，不显示该入口
         if (p.Purpose == InvoicePurposes.Monthly || p.Purpose == InvoicePurposes.Substitute)
             AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Target24, "定位到列表中的该项", () => { _vm.FocusProblem(p); _owner.Activate(); Close(); });
+        if(p.Purpose==InvoicePurposes.NoInvoice && p.Message=="非付款账单" && p.Path!=null)
+            AddAction(actions,Wpf.Ui.Controls.SymbolRegular.Target24,"转人工复核，待确认后纳入",async ()=>
+            {
+                if(_vm.IsBusy)return;
+                _vm.ActivePurpose=InvoicePurposes.NoInvoice;
+                _vm.NoInvoiceCategory="全部";
+                Close();
+                await _vm.ImportNoInvoiceAsync([p.Path],manual:true);
+            });
         AddAction(actions, Wpf.Ui.Controls.SymbolRegular.Copy24, "复制此条异常", () => SetClipboard(FormatIssue(p)));
         if (!string.IsNullOrEmpty(p.Path))
         {

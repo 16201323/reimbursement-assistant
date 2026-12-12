@@ -6,6 +6,9 @@ internal sealed record RecognitionCategory(string Category, string Subtype);
 /// <summary>Only item descriptions and validated business features cross this boundary. No invoice text, seller or route addresses.</summary>
 internal static class RecognitionClassification
 {
+    internal static bool IsAgencyAirfare(string name) =>
+        Regex.IsMatch(name, @"^\*经纪代理服务\*代订机票(?:产品|服务|费)?$");
+
     public static RecognitionCategory Classify(IReadOnlyList<InvoiceItem> items, RecognitionFeatures features)
     {
         if (items.Count == 0) throw new InvalidDataException("分类无法确定：没有完整项目明细");
@@ -37,7 +40,7 @@ internal static class RecognitionClassification
         Add(fuel, "车辆费", "加油"); Add(parking, "车辆费", "停车"); Add(toll, "车辆费", "道路通行");
         Add(transport && taxi, "交通票据", "打车");
         Add(passenger && !taxi, "交通票据", "旅客运输（工具未细分）");
-        Add(transport && Has("航空旅客运输|航空客运|机票"), "交通票据", "航空乘机");
+        Add(transport && Has("航空旅客运输|航空客运|机票") || IsAgencyAirfare(name), "交通票据", "航空乘机");
         Add(transport && Has("铁路旅客运输|铁路客运"), "交通票据", "铁路");
         Add(transport && Has("长途客运|公路班线客运"), "交通票据", "长途客运");
         Add(transport && Has("公交|地铁|轨道交通"), "交通票据", "市内公共交通");
@@ -65,7 +68,7 @@ internal static class RecognitionClassification
             "打车" => @"(?:客运服务费?|出租车(?:客运)?服务费?|网约车(?:客运)?服务费?)",
             "旅客运输（工具未细分）" => @"客运服务费?",
             "其他商品或服务" when Regex.IsMatch(group, "^(酒|酒类)$") => @"(?:白酒|啤酒|葡萄酒|黄酒|果酒|洋酒|酒)",
-            "航空乘机" => @"(?:航空旅客运输(?:服务)?费?|航空客运(?:服务)?费?|机票)",
+            "航空乘机" => @"(?:航空旅客运输(?:服务)?费?|航空客运(?:服务)?费?|机票|代订机票(?:产品|服务|费)?)",
             "铁路" => @"(?:铁路旅客运输(?:服务)?费?|铁路客运(?:服务)?费?)",
             "长途客运" => @"(?:长途客运(?:服务)?费?|公路班线客运(?:服务)?费?)",
             "市内公共交通" => @"(?:公交(?:客运|服务)?费?|地铁(?:客运|服务)?费?|轨道交通(?:服务)?费?)",

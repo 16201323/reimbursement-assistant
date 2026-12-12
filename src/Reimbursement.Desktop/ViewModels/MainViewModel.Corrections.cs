@@ -4,10 +4,12 @@ namespace Reimbursement.Desktop.ViewModels;
 public sealed partial class MainViewModel
 {
     public event Action? CorrectionSwitchBlocked;
+    internal const string CorrectionBlockedMessage = "请先保存或取消当前发票的纠正。";
     private void BlockCorrectionSwitch()
     {
-        Notice = "请先保存当前纠正，或点击“取消纠正”，再切换发票预览。";
+        Notice = CorrectionBlockedMessage;
         Notify(nameof(SelectedInvoice));
+        Notify(nameof(PurposeIndex));
         CorrectionSwitchBlocked?.Invoke();
     }
     private InvoiceRow? _editingInvoice;
@@ -26,7 +28,7 @@ public sealed partial class MainViewModel
             var draft = response.Draft!;
             if (row.Data?.Correction != null) draft = draft with { Values = InvoiceValues.From(row.Data) };
             _editingInvoice = row;
-            CorrectionForm = new(draft, row.IsEligible && row.Category == "住宿费" && row.Data?.Correction == null, () => _ = SaveCorrectionAsync(), CancelCorrection, () => !IsBusy);
+            CorrectionForm = new(draft, () => _ = SaveCorrectionAsync(), CancelCorrection, () => !IsBusy);
             Notice = "请对照PDF填写。保存后重新校验，取消不会修改发票。";
         }
         catch (Exception ex) { Notice = Services.UserMessage.From(ex); }

@@ -43,7 +43,7 @@ internal static class FinanceWorkflowChecks
             var exclusiveVm = new FinanceViewModel(window);
             using (var exclusive = new FileStream(lockedFixture, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 await exclusiveVm.ImportAsync([lockedFixture]);
-            Check(exclusiveVm.Reimbursements.Any(r => r.Status == "文件占用" && !r.CanOperate), "独占锁明确提示文件占用，不判识别失败");
+            Check(exclusiveVm.Reimbursements.Any(r => r.Status == "不合规" && !r.CanOperate && r.ReviewDetail.Contains("文件被其它程序占用")), "独占锁明确提示文件占用，不判识别失败");
             await exclusiveVm.ImportAsync([lockedFixture]);
             Check(exclusiveVm.Reimbursements.Any(r => r.CanOperate), "解除占用后可重新导入");
             await exclusiveVm.ShutdownAsync();
@@ -63,9 +63,10 @@ internal static class FinanceWorkflowChecks
             List<FinanceReimbursementRow>? printRows = null;
             var printVm = new FinanceViewModel(window);
             printVm.PrintDialogRequested += (rows, _) => printRows = rows;
-            await printVm.PrintRowAsync(vm.Reimbursements[0]);
+            printVm.Reimbursements.Add(vm.Reimbursements[0]);
+            printVm.PrintSelectedCommand.Execute(null);
             await printVm.ShutdownAsync();
-            Check(printRows?.Count == 1 && printRows[0] == vm.Reimbursements[0], "单行打印先进入打印设置且只含本行");
+            Check(printRows?.Count == 1 && printRows[0] == vm.Reimbursements[0], "批量打印设置只包含已勾选的报销单");
             var export = Path.Combine(output, "export-" + Guid.NewGuid().ToString("N"));
             await vm.ExportRowsToAsync(vm.Reimbursements.ToList(), export);
             var pdfs = Directory.GetFiles(export, "*.pdf", SearchOption.AllDirectories);
@@ -74,7 +75,6 @@ internal static class FinanceWorkflowChecks
             Check(pdfs.Select(Hash).Order().SequenceEqual(vm.Reimbursements.SelectMany(r => r.ExtractedPdfs!).Select(f => f.Sha256).Order()), "导出全部PDF的SHA256与提取原件一致");
             await vm.ExportRowsToAsync([vm.Reimbursements[0]], export);
             Check(Directory.GetDirectories(export).Length == 3, "再次导出同名报销单使用独立目录");
-            await vm.RecognizeRowAsync(vm.Reimbursements[0]);
             Check(vm.Reimbursements[0].IsRecognized, "真实报销单内嵌PDF完成识别");
             vm.SelectedReimbursement = vm.Reimbursements[0];
             var singleInvoice = vm.Invoices[0];

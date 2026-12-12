@@ -184,12 +184,12 @@ internal static class OcrFilterChecks
         });
 
         // ========== 2) PaymentInfoExtractor：字段提取（纯函数、离线） ==========
-        Check("空文本：日期/金额 null，类别空串（默认不选）", () =>
+        Check("空文本：日期和金额留空，类别默认其他费用", () =>
         {
             var e = PaymentInfoExtractor.Extract("");
-            Expect(e.Date is null && e.Amount is null && e.Category == "", "空文本提取结果不对");
+            Expect(e.Date is null && e.Amount is null && e.Category == "其他费用", "空文本提取结果不对");
             e = PaymentInfoExtractor.Extract(null);
-            Expect(e.Date is null && e.Amount is null && e.Category == "", "null 提取结果不对");
+            Expect(e.Date is null && e.Amount is null && e.Category == "其他费用", "null 提取结果不对");
         });
 
         Check("金额取绝对值、两位小数、自动避开订单号长整数（图39 拼多多）", () =>
@@ -229,15 +229,18 @@ internal static class OcrFilterChecks
             Expect(e.Date == new DateTime(2026, 12, 10), $"日期应为 2026-12-10，实际：{e.Date}");
         });
 
-        Check("类别：关键词命中（拼多多→其他费用、零食→其他费用）", () =>
+        Check("类别：购物截图落入其他费用", () =>
         {
             Expect(PaymentInfoExtractor.Extract(FxWechatPdd39).Category == "其他费用", "拼多多未判为其他费用");
             Expect(PaymentInfoExtractor.Extract(FxWechatShop40).Category == "其他费用", "零食店未判为其他费用");
         });
 
-        Check("类别：未命中关键词默认不选（图38 无商户关键词 → 空串）", () =>
+        Check("类别：住宿、车辆、交通优先，其余默认其他费用", () =>
         {
-            Expect(PaymentInfoExtractor.Extract(FxAlipay38).Category == "", "未命中关键词时类别应为空串（默认不选）");
+            Expect(PaymentInfoExtractor.Extract("酒店住宿 支付时间 2026-12-09").Category == "住宿费", "住宿规则应优先");
+            Expect(PaymentInfoExtractor.Extract("停车费 支付时间 2026-12-09").Category == "车辆费", "车辆规则应优先");
+            Expect(PaymentInfoExtractor.Extract("地铁 支付时间 2026-12-09").Category == "交通票据", "交通规则应优先");
+            Expect(PaymentInfoExtractor.Extract(FxAlipay38).Category == "其他费用", "45 元订阅应预填其他费用");
         });
 
         Check("备注（付款方留言/备注）参与类别判断并透传 Note：顺风车→交通票据、卸车→其他费用", () =>
@@ -389,6 +392,17 @@ internal static class OcrFilterChecks
                             Expect(d.Date is not null && d.Date.Value.Year == 2026,
                                 $"日期无效：{d.Date}");
                     });
+                    var subscription = images.FirstOrDefault(path =>
+                        Path.GetFileName(path) == "微信图片_20261211090228_38_44.jpg");
+                    if (subscription is not null)
+                    {
+                        Check("真实 45 元订阅截图预填其他费用", () =>
+                        {
+                            var decision = result.Decisions[subscription];
+                            Expect(decision.Accepted && decision.Amount == 45m && decision.Category == "其他费用",
+                                $"订阅截图应放行并预填其他费用，实际金额={decision.Amount}，类别={decision.Category}");
+                        });
+                    }
                 }
             }
         }

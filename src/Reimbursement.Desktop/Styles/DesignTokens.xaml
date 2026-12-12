@@ -10,6 +10,22 @@
  <SolidColorBrush x:Key="WarningBrush" Color="#E0A83C"/>
  <SolidColorBrush x:Key="ErrorBrush" Color="#D9534F"/>
  <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+ <Style x:Key="CenteredTableHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+  <Setter Property="HorizontalContentAlignment" Value="Center"/>
+  <Setter Property="VerticalContentAlignment" Value="Center"/>
+  <Setter Property="Padding" Value="4,0"/>
+  <Setter Property="MinHeight" Value="36"/>
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+  <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+  <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+  <Setter Property="BorderThickness" Value="0,0,0,1"/>
+ </Style>
+ <Style x:Key="CenteredTableText" TargetType="TextBlock">
+  <Setter Property="TextAlignment" Value="Center"/>
+  <Setter Property="VerticalAlignment" Value="Center"/>
+  <Setter Property="Margin" Value="4,0"/>
+  <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+ </Style>
  <!-- 统一深色弹窗按钮：主操作（强调色）与次操作（表面色描边） -->
  <Style x:Key="DialogPrimaryButton" TargetType="Button">
   <Setter Property="Background" Value="{StaticResource AccentBrush}"/><Setter Property="Foreground" Value="{StaticResource InkBrush}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="20,8"/><Setter Property="MinWidth" Value="84"/><Setter Property="MinHeight" Value="34"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="13"/>

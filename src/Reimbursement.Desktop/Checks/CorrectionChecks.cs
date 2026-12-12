@@ -41,15 +41,21 @@ internal static class CorrectionChecks
             Assert(blockedSwitches == 1 && ReferenceEquals(vm.SelectedInvoice, original) && ReferenceEquals(vm.CorrectionForm, draftBeforeSwitch), "切换其他发票触发提示且保留当前预览和草稿");
             vm.SelectedInvoice = original;
             Assert(blockedSwitches == 1, "点击当前票不重复提示");
+            vm.PurposeIndex = 2;
+            Assert(blockedSwitches == 2 && vm.PurposeIndex == 0 && vm.IsCorrecting, "纠正时切换页签被拦截并提示");
+            bool exportRequested = false;
+            vm.ExportRequested += _ => exportRequested = true;
+            vm.ExportCommand.Execute("all");
+            Assert(blockedSwitches == 3 && !exportRequested && vm.IsCorrecting, "纠正时点击导出只提示保存或取消纠正");
             var editor = (InvoiceCorrectionEditor)preview.FindName("CorrectionEditor");
             Assert(editor.IsVisible && editor.DataContext == vm.CorrectionForm, "纠正编辑器在关键信息下显示并绑定草稿");
             vm.CancelCorrection();
             Assert(!vm.IsCorrecting && ReferenceEquals(vm.SelectedInvoice, original) && vm.SelectedCount == 0, "取消不修改原行或勾选状态");
             await vm.BeginCorrectionAsync(); var form = vm.CorrectionForm!;
-            form.Date = "2026-12-05"; form.Subtype = "其他商品或服务"; form.Reason = "界面回归：核对原票项目"; form.Amount = "999.00";
+            form.Date = "2026-12-05"; form.Category = "其他费用"; form.Reason = "界面回归：核对原票项目"; form.Amount = "999.00";
             form.Amount = "100.00";
             Assert(form.SaveCommand.CanExecute(null), "必填字段有效后允许保存");
-            foreach (var name in new[] { "Date", "IssueDate", "Amount", "Number", "Buyer", "TaxNumber", "Subtype", "Reason" })
+            foreach (var name in new[] { "Date", "IssueDate", "Amount", "Number", "Buyer", "TaxNumber", "Category", "Reason" })
             {
                 var property = typeof(Models.InvoiceCorrectionForm).GetProperty(name)!;
                 var previous = property.GetValue(form); property.SetValue(form, " ");
@@ -77,26 +83,65 @@ internal static class CorrectionChecks
             var full = new InvoiceCorrectionEditor { DataContext = vm.CorrectionForm, Width = 450 };
             full.Measure(new Size(450, double.PositiveInfinity)); full.Arrange(new Rect(0, 0, 450, full.DesiredSize.Height)); full.UpdateLayout();
             Assert(full.DesiredSize.Height < 550, "紧凑双列表单高度小于550px");
-            Assert(!vm.CorrectionForm!.Subtypes.Contains("酒类购货") && !vm.CorrectionForm.Subtypes.Contains("铁路乘车"), "选项移除旧子类并按大类排列");
+            Assert(vm.CorrectionForm!.Categories.SequenceEqual(new[]{"住宿费","车辆费","交通票据","其他费用"}), "直接选择报销费用类别");
             Capture(full, "correction-editor-full"); vm.CancelCorrection();
             lodging.Year = 2026; lodging.Month = 12;
             await lodging.ImportAsync([Path.Combine(fixtures, "manual-stay.pdf")]);
             Assert(lodging.SelectedInvoice?.DateText == "2026-12-06" && lodging.SelectedInvoice.Status == "可报销", "正常住宿默认开票日减一天");
+            var lodgingPreview = new InvoicePreview { DataContext = lodging };
+            window.Content = lodgingPreview;
+            editor = (InvoiceCorrectionEditor)lodgingPreview.FindName("CorrectionEditor");
             await lodging.BeginCorrectionAsync();
-            Assert(lodging.CorrectionForm?.DateOnly == true, "正常住宿提供消费日期纠正");
-            lodging.CorrectionForm!.Date = "2026-12-02"; lodging.CorrectionForm.Reason = "界面回归：确认入住日";
+            await Task.Delay(280);
+            // 使用实际控件的双向绑定输入，而不是直接修改视图模型。
+            var lodgingForm = lodging.CorrectionForm!;
+            var dateField = (TextBox)editor.FindName("ConsumptionDate");
+            var categoryField = (ComboBox)editor.FindName("ExpenseCategory");
+            Assert(editor.IsVisible && dateField.IsEnabled && !dateField.IsReadOnly && categoryField.IsEnabled &&
+                (string)categoryField.SelectedItem == "住宿费", "正常住宿编辑器和类别下拉可操作");
+            dateField.Text = "2026-12-02";
+            categoryField.SelectedItem = "其他费用";
+            Assert(lodgingForm.Category == "其他费用" && lodgingForm.Date == "2026-12-02", "输入日期和选择类别更新草稿");
+            lodgingForm.Reason = "界面回归：确认入住日和费用类别";
             await lodging.SaveCorrectionAsync();
-            Assert(lodging.SelectedInvoice?.DateText == "2026-12-02" && lodging.SelectedInvoice.Data?.Correction != null, "住宿人工日期保存及留痕");
+            Assert(lodging.SelectedInvoice?.DateText == "2026-12-02" && lodging.SelectedInvoice.Category=="其他费用" &&
+                lodging.SelectedInvoice.Data?.Correction?.AutomaticValues?.Category=="住宿费", "住宿修改保存及留痕");
             missing.Year = 2026; missing.Month = 12;
             await missing.ImportAsync([Path.Combine(fixtures, "manual-no-buyer.pdf")]); await missing.BeginCorrectionAsync();
             Assert(missing.CorrectionForm?.Buyer == "" && missing.CorrectionForm.TaxNumber == "", "购方原始空值显示为空，不自动冒充识别结果");
             missing.CorrectionForm!.Buyer = "合肥诚纬科技有限公司"; missing.CorrectionForm.TaxNumber = "91340102MAKN8GLW7H";
-            missing.CorrectionForm.Subtype = "住宿"; missing.CorrectionForm.Date = "2026-12-05"; missing.CorrectionForm.Reason = "人工补录购方";
+            missing.CorrectionForm.Category = "住宿费"; missing.CorrectionForm.Date = "2026-12-05"; missing.CorrectionForm.Reason = "人工补录购方";
             await missing.SaveCorrectionAsync();
             Assert(missing.SelectedInvoice?.Status == "可报销" && missing.SelectedCount == 1, "缺少购方名称和税号的发票人工补录后可选择");
             await missing.BeginCorrectionAsync(); missing.CorrectionForm!.TaxNumber = "999999999999999999"; missing.CorrectionForm.Reason = "测试公司匹配保护";
             await missing.SaveCorrectionAsync();
             Assert(missing.SelectedInvoice?.Status == "税号不符" && missing.SelectedCount == 0, "人工补录不能绕过当前公司税号校验");
+            if (Environment.GetEnvironmentVariable("CORRECTION_LODGING_PDF") is string realPath)
+            {
+                var test = new MainViewModel();
+                var history = new MainViewModel();
+                try
+                {
+                    test.Year = 2026; test.Month = 12;
+                    await test.ImportAsync([realPath]);
+                    Assert(test.SelectedInvoice is { Category:"住宿费", Amount:98.63m }, "截图中的住宿原票导入");
+                    await test.BeginCorrectionAsync();
+                    var real = test.CorrectionForm!;
+                    real.Date = "2026-12-02";
+                    real.Category = "其他费用";
+                    real.Reason = "测试副本：核对手工费用类别及消费日期";
+                    await test.SaveCorrectionAsync();
+                    Assert(test.SelectedInvoice is { DateText:"2026-12-02", Category:"其他费用", Amount:98.63m }, "真实住宿票修改后保持原票金额");
+                    var workbook = Path.Combine(output,"住宿纠正验证.xlsx");
+                    await test.ExportAsync(workbook);
+                    Assert(File.Exists(workbook), "纠正后导出 Excel：" + test.Notice);
+                    await history.ReadHistoryAsync(workbook);
+                    Assert(history.HistoryValidated &&
+                        history.Invoices.Single() is { Category:"其他费用", Amount:98.63m, DateText:"2026-12-02", Data.Correction:not null },
+                        "Excel 回读保留费用类别、日期和审计记录：" + history.Notice);
+                }
+                finally { await test.ShutdownAsync(); await history.ShutdownAsync(); }
+            }
             return text.ToString();
         }
         finally { window?.Close(); await vm.ShutdownAsync(); await lodging.ShutdownAsync(); await missing.ShutdownAsync(); }

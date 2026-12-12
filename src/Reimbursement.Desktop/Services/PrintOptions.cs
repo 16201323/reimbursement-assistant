@@ -4,7 +4,7 @@ namespace Reimbursement.Desktop.Services;
 // 这些类型是打印管线的「不可变配置 / 纯数据描述」，不持有渲染结果，便于纯函数编排与单元测试。
 
 // 打印范围：全部 / 仅发票 / 仅无票截图
-public enum PrintRange { All, InvoicesOnly, ShotsOnly }
+public enum PrintRange { All, InvoicesOnly, ShotsOnly, SubstitutesOnly }
 
 // 截图排版：单张一页 / 两张一页 / 四张一页（多张时拼到同一页的网格画布）
 public enum ShotLayout { SinglePerPage, TwoPerPage, FourPerPage }
@@ -20,7 +20,7 @@ public record PrintOptions(
     PrintOrientation Orientation = PrintOrientation.Auto,
     bool Duplex = false,
     string? PaperName = null,
-    int Copies = 1);
+    int Copies = 1, bool ShortEdge = false);
 
 // 一个待打印页面的描述（纯数据，不持有渲染结果）：
 //   发票页：IsImage=false，PdfPath + PdfPage 指明渲染 PDF 的哪一页；

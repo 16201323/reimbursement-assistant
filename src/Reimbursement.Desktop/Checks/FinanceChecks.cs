@@ -82,18 +82,22 @@ internal static class FinanceChecks
         var headers = rGrid.Columns.Select(c => (c.Header as string) ?? "").ToList();
         if (headers.Contains("PDF数")) throw new InvalidOperationException("「PDF数」列应已移至行展开区，列表中不应再存在");
         if (headers.Contains("截图数")) throw new InvalidOperationException("「截图数」列应已移至行展开区，列表中不应再存在");
-        if (!headers.Contains("形态")) throw new InvalidOperationException("左侧列表缺少「形态」列（原状态列改造为形态合并标签）");
-        if (!headers.Contains("总应付")) throw new InvalidOperationException("左侧列表缺少「总应付」列");
+        if (headers.Contains("形态")) throw new InvalidOperationException("形态应在行展开区显示");
+        if (headers.Contains("本文件应付") || !headers.Contains("合规结果")) throw new InvalidOperationException("左侧显示合规结果，金额移至展开区");
         // 金额文本用当前文化格式化（ToString("N2") 可能含千分位，如 1,147.00），与绑定属性口径一致
         string N(decimal v) => v.ToString("N2");
         // 含差异的合成行：有票 220 / 替票 1147 / 无票 100 / 作废替票 1047 / 总应付 320，1 条差异、2 张截图
         var sumRow = new FinanceReimbursementRow
         {
             FileName = "test.xlsx", CanOperate = true, ShotCount = 2,
+            Source = new("test.xlsx", "test.xlsx", [], HasInvoiced: true, HasNoInvoice: true),
+            NoInvoiceMeta = [],
+            ExtractedPdfs = [new("a.pdf", "", [], Kind: FinanceFileKinds.Invoice), new("b.pdf", "", [], Kind: FinanceFileKinds.Substitute),
+                new("1.png", "", [], Kind: FinanceFileKinds.Shot), new("2.png", "", [], Kind: FinanceFileKinds.Shot)],
             Summary = new FinanceSummary(220m, 1147m, 100m, 1047m, 320m,
                 [new FinanceDiscrepancy("新开票", 150m, 1147m, -997m)], []),
         };
-        if (sumRow.ShotCountText != "2") throw new InvalidOperationException($"截图数文本应为 2，实际 {sumRow.ShotCountText}");
+        if (sumRow.ShotCountText != "2" || sumRow.InvoiceCountText != "1" || sumRow.SubstituteCountText != "1" || sumRow.FormLabel != "有票+替票+无票") throw new InvalidOperationException($"截图数文本应为 2，实际 {sumRow.ShotCountText}");
         if (sumRow.TotalPayableText != N(320m)) throw new InvalidOperationException($"总应付文本应为 {N(320m)}，实际 {sumRow.TotalPayableText}");
         if (sumRow.InvoicedText != N(220m) || sumRow.SubstituteText != N(1147m) || sumRow.NoInvoiceText != N(100m) || sumRow.VoidSubstituteText != N(1047m))
             throw new InvalidOperationException($"展开金额文本不符：有票={sumRow.InvoicedText} 替票={sumRow.SubstituteText} 无票={sumRow.NoInvoiceText} 作废替票={sumRow.VoidSubstituteText}");
@@ -102,11 +106,12 @@ internal static class FinanceChecks
         var noOnlyRow = new FinanceReimbursementRow
         {
             FileName = "no.xlsx", CanOperate = true,
-            Summary = new FinanceSummary(0m, 0m, 100m, 0m, 100m, [], []),
+            Source = new("no.xlsx", "no.xlsx", [], HasNoInvoice: true), NoInvoiceMeta = [],
+            Summary = new FinanceSummary(0m, 0m, 100m, 0m, null, [], [], Partial: true),
         };
         if (noOnlyRow.InvoicedText != "—" || noOnlyRow.SubstituteText != "—" || noOnlyRow.VoidSubstituteText != "—")
             throw new InvalidOperationException($"纯无票时有票/替票/作废替票应为 —：有票={noOnlyRow.InvoicedText} 替票={noOnlyRow.SubstituteText} 作废={noOnlyRow.VoidSubstituteText}");
-        if (noOnlyRow.NoInvoiceText != N(100m) || noOnlyRow.TotalPayableText != N(100m))
+        if (noOnlyRow.NoInvoiceText != N(100m) || noOnlyRow.TotalPayableText != "—")
             throw new InvalidOperationException($"纯无票无票/总应付文本不符：无票={noOnlyRow.NoInvoiceText} 总应付={noOnlyRow.TotalPayableText}");
 
         // 4.2) Task 5：右侧标签页显隐 + 无票截图明细（合成数据，不依赖 worker）
@@ -121,7 +126,7 @@ internal static class FinanceChecks
         var fvm5 = new FinanceViewModel();
         // 纯有票：只显示发票页签，截图明细为空
         fvm5.SelectedReimbursement = MorphRow(true, false, [new DiscoveredFile("a.pdf", "m.xlsx", [], "H1", Kind: FinanceFileKinds.Invoice)]);
-        if (!fvm5.ShowInvoiceTab || fvm5.ShowShotTab || fvm5.ShowBothTabs) throw new InvalidOperationException("纯有票应只显示发票页签");
+        if (!fvm5.ShowInvoiceTab || fvm5.ShowShotTab || fvm5.ShowSubstituteTab) throw new InvalidOperationException("纯有票应只显示发票页签");
         if (fvm5.Shots.Count != 0) throw new InvalidOperationException("纯有票截图明细应为空");
         // 纯无票：2 张截图 hash 均匹配 → 只显示截图页签，明细 2 行且首行已验证
         var shotsNo = new List<DiscoveredFile>
@@ -135,21 +140,24 @@ internal static class FinanceChecks
             new("s2.png", "SHOT2", "2026-07-02", "办公费", 40m, true),
         };
         fvm5.SelectedReimbursement = MorphRow(false, true, shotsNo, metaNo);
-        if (fvm5.ShowInvoiceTab || !fvm5.ShowShotTab || fvm5.ShowBothTabs) throw new InvalidOperationException("纯无票应只显示截图页签");
+        if (fvm5.ShowInvoiceTab || !fvm5.ShowShotTab || fvm5.ShowSubstituteTab) throw new InvalidOperationException("纯无票应只显示截图页签");
         if (fvm5.Shots.Count != 2) throw new InvalidOperationException($"纯无票截图明细应为 2 行，实际 {fvm5.Shots.Count}");
-        if (fvm5.Shots[0].Status != "已验证" || fvm5.Shots[0].AmountText != 60m.ToString("N2"))
+        if (fvm5.Shots[0].Status != "已匹配" || fvm5.Shots[0].AmountText != 60m.ToString("N2"))
             throw new InvalidOperationException($"纯无票首行截图状态/金额不符：{fvm5.Shots[0].Status} {fvm5.Shots[0].AmountText}");
         // 两者都有：1 PDF + 1 截图，截图 hash 与 meta 不匹配 → 双页签，截图标记异常
         var bothFiles = new List<DiscoveredFile>
         {
             new("a.pdf", "m.xlsx", [], "H1", Kind: FinanceFileKinds.Invoice),
             new("s1.png", "m.xlsx", [], "SHOT1", Kind: FinanceFileKinds.Shot),
+            new("b.pdf", "m.xlsx", [], "H2", Kind: FinanceFileKinds.Substitute),
         };
         var bothMeta = new List<NoInvoicePayment> { new("s1.png", "HASH-X", "2026-07-03", "餐饮费", 88m, true) };
         fvm5.SelectedReimbursement = MorphRow(true, true, bothFiles, bothMeta);
-        if (!fvm5.ShowBothTabs) throw new InvalidOperationException("两者都有时应显示双页签");
-        if (fvm5.Shots.Count != 1 || fvm5.Shots[0].Status != "截图异常" || !fvm5.Shots[0].IsSuspicious)
-            throw new InvalidOperationException($"截图 hash 不匹配应标记截图异常：{fvm5.Shots[0].Status}");
+        if (!fvm5.ShowInvoiceTab || !fvm5.ShowSubstituteTab || !fvm5.ShowShotTab ||
+            fvm5.Invoices.Single().PdfPath != "a.pdf" || fvm5.Substitutes.Single().PdfPath != "b.pdf")
+            throw new InvalidOperationException("三类凭证应进入各自的明细页签");
+        if (fvm5.Shots.Count != 1 || fvm5.Shots[0].Status != "未关联付款记录" || !fvm5.Shots[0].IsSuspicious)
+            throw new InvalidOperationException($"未关联截图只应显示一行：{fvm5.Shots[0].Status}");
 
         // 4.3) Task 6：打印管线 CollectPrintPages 纯函数——页面数量、顺序、范围过滤、截图排版（不实际打印）
         // 页数解析器用 fake，避免触碰真实 PDF；CollectPrintPages 只负责编排页面序列，不渲染、不打印
@@ -167,6 +175,22 @@ internal static class FinanceChecks
         var inv = PrintService.CollectPrintPages(t6pdfs, t6shots, new PrintOptions(Range: PrintRange.InvoicesOnly), fakePages);
         if (inv.Count != 3) throw new InvalidOperationException($"仅发票应 3 页，实际 {inv.Count}");
         for (int i = 0; i < inv.Count; i++) if (inv[i].IsImage) throw new InvalidOperationException("仅发票范围不应含截图");
+        List<List<DiscoveredFile>> printGroups =
+        [[
+            new("pdfA", "", [], Kind: FinanceFileKinds.Invoice),
+            new("pdfB", "", [], Kind: FinanceFileKinds.Substitute),
+            new("s1", "", [], Kind: FinanceFileKinds.Shot),
+        ]];
+        var invoicePages = PrintService.GroupedPages(printGroups, new PrintOptions(Range: PrintRange.InvoicesOnly), fakePages);
+        var substitutePages = PrintService.GroupedPages(printGroups, new PrintOptions(Range: PrintRange.SubstitutesOnly), fakePages);
+        if (invoicePages.Count != 1 || invoicePages[0].PdfPath != "pdfA" || substitutePages.Count != 2 ||
+            substitutePages.Any(page => page.PdfPath != "pdfB" || page.IsImage))
+            throw new InvalidOperationException("仅发票与仅替票应按各自 PDF 编排");
+        var substituteDialog = new Views.PrintDialogWindow("自检：仅替票", presetRange: PrintRange.SubstitutesOnly);
+        var rangeBox = (ComboBox)substituteDialog.FindName("RangeBox");
+        if (rangeBox.IsEnabled || rangeBox.SelectedItem is not ComboBoxItem { Tag: PrintRange.SubstitutesOnly })
+            throw new InvalidOperationException("仅替票的打印对话框应锁定正确范围");
+        substituteDialog.Close();
         // 仅截图 + 两图一页：3 张 → 2 页（2 + 1）
         var sh = PrintService.CollectPrintPages(t6pdfs, t6shots, new PrintOptions(Range: PrintRange.ShotsOnly, ShotLayout: ShotLayout.TwoPerPage), fakePages);
         if (sh.Count != 2 || sh[0].ImagePaths!.Count != 2 || sh[1].ImagePaths!.Count != 1)
@@ -187,24 +211,18 @@ internal static class FinanceChecks
         if (t7collected[0].sha256 != "HASH1") throw new InvalidOperationException("CollectShots sha256 丢失");
         if (t7collected.Any(c => c.sourcePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("CollectShots 不应混入发票/替票 PDF");
-        var t7shotRow = new FinanceShotRow { Index = 3, Date = "2026-07-15", ImagePath = @"C:\tmp\s1.png" };
-        var t7name = FinanceViewModel.ShotSuggestedName(t7shotRow, "差旅.xlsx");
-        if (t7name != "差旅_截图3_2026-07-15.png") throw new InvalidOperationException($"ShotSuggestedName 错误：{t7name}");
+        var t7name = FinanceViewModel.ShotSuggestedName(3, "交通票据", 60m, @"C:\tmp\s1.png");
+        if (t7name != "3_交通票据_60.00.png" ||
+            FinanceViewModel.ShotSuggestedName(1, null, null, "s1.jpg") != "1_未知类别_未知金额.jpg")
+            throw new InvalidOperationException($"截图导出文件名错误：{t7name}");
 
-        // 4.5) UI 优化：行形态合并标签 FormLabel（纯函数，源自 Source 形态标志 + ExtractedPdfs 中的替票）
-        var u1a = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true, HasNoInvoice: false) };
-        if (u1a.FormLabel != "有票") throw new InvalidOperationException($"纯有票 FormLabel 错误：{u1a.FormLabel}");
-        var u1b = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: false, HasNoInvoice: true) };
-        if (u1b.FormLabel != "无票") throw new InvalidOperationException($"纯无票 FormLabel 错误：{u1b.FormLabel}");
-        var u1c = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true, HasNoInvoice: true) };
-        if (u1c.FormLabel != "有票+无票") throw new InvalidOperationException($"有票+无票 FormLabel 错误：{u1c.FormLabel}");
-        // 替票来自 ExtractedPdfs 的 Kind=Substitute（提取后才有）
-        var u1d = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true), ExtractedPdfs = [new DiscoveredFile("p", "o", [], "", Kind: FinanceFileKinds.Substitute)] };
-        if (u1d.FormLabel != "有票+替票") throw new InvalidOperationException($"有票+替票 FormLabel 错误：{u1d.FormLabel}");
-        var u1e = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true, HasNoInvoice: true), ExtractedPdfs = [new DiscoveredFile("p", "o", [], "", Kind: FinanceFileKinds.Substitute)] };
-        if (u1e.FormLabel != "有票+无票+替票") throw new InvalidOperationException($"全形态 FormLabel 错误：{u1e.FormLabel}");
-        var u1f = new FinanceReimbursementRow();
-        if (u1f.FormLabel != "—") throw new InvalidOperationException($"空形态 FormLabel 错误：{u1f.FormLabel}");
+        // 有空白工作表时，形态只显示实际凭证；替票可以单独存在。
+        var onlySubstitute = MorphRow(true, true, [new("s.pdf", "", [], Kind: FinanceFileKinds.Substitute)]);
+        if (onlySubstitute.FormLabel != "替票" || MorphRow(true, true, []).FormLabel != "—")
+            throw new InvalidOperationException("空工作表不能算作凭证形态");
+        fvm5.SelectedReimbursement = onlySubstitute;
+        if (fvm5.DetailTabIndex != 1 || fvm5.ShowInvoiceTab || fvm5.Substitutes.Count != 1)
+            throw new InvalidOperationException("只有替票时应默认打开替票明细");
         // 导出子目录纯函数：目标目录/报销单名(去扩展+清洗非法字符)/类型文件夹(发票/截图)
         if (FinanceViewModel.BuildExportSubfolder(@"C:\out", "差旅.xlsx", "发票") != @"C:\out\差旅\发票")
             throw new InvalidOperationException("导出子目录拼接错误（发票）");

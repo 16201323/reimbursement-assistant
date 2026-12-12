@@ -89,7 +89,7 @@ internal static class RecognitionWorkbookCorrections
     public static void Write(string workbook, IReadOnlyList<Invoice> invoices)
     {
         var package = WorkbookPackage.Read(workbook);
-        AppendReasons(package, invoices);
+        if (invoices.Count > 0) AppendReasons(package, invoices);
         var corrected = invoices.Where(i => i.Correction != null).ToArray();
         var xml = new XDocument(new XElement(Ns + "Corrections", new XAttribute("version", 1), corrected.Select(i =>
             new XElement(Ns + "Invoice", new XAttribute("sha256", i.Sha256), JsonSerializer.Serialize(i.Correction)))));

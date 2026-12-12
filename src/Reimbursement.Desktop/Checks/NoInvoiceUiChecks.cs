@@ -58,6 +58,28 @@ internal static class NoInvoiceUiChecks
             Expect(rowC.IsReadyToConfirm, "落库后行应就绪");
             Expect(vm.ConfirmNoInvoiceCommand.CanExecute(null), "命令应可用");
             Expect(confirmBtn!.IsEnabled, "真实确认按钮应启用（命令可用态未刷新到按钮）");
+
+            var exportButton = (FrameworkElement)main.FindName("ExportButton");
+            Expect(!exportButton.IsEnabled && ToolTipService.GetShowOnDisabled(exportButton) &&
+                exportButton.ToolTip is string hint && hint.Contains("还有 1 笔无票截图待确认"), "待确认时禁用导出按钮并保留悬停提示");
+            Expect(!vm.ExportCommand.CanExecute("all") && !vm.ExportCommand.CanExecute("invoiced") &&
+                !vm.ExportCommand.CanExecute("uninvoiced"), "待确认时所有导出范围均应禁用");
+            vm.ActivePurpose = InvoicePurposes.Monthly;
+            vm.ActivePurpose = InvoicePurposes.NoInvoice;
+            vm.SelectedNoInvoice = rowC;
+            rowA.Date = rowC.Date;
+            rowA.Amount = rowC.Amount;
+            Pump();
+            var duplicate = (TextBlock)main.FindName("NoInvoicePossibleDuplicatesText");
+            var duplicatePanel = (FrameworkElement)main.FindName("NoInvoicePossibleDuplicatesPanel");
+            Expect(duplicatePanel.Visibility == Visibility.Visible && duplicate.Text.Contains("疑似重复") && duplicate.Text.Contains("a.png"),
+                "同日期同金额的截图应在右侧提示");
+            vm.ConfirmNoInvoiceCommand.Execute(rowC);
+            Expect(rowC.Confirmed && rowC.IsIncluded && vm.PendingNoInvoiceCount == 1, "疑似重复允许逐笔确认，其他截图仍待确认");
+            rowA.AmountInput = "1.005";
+            Pump();
+            Expect(exportButton.IsEnabled && vm.PendingNoInvoiceCount == 0 && duplicatePanel.Visibility == Visibility.Collapsed,
+                "异常金额禁选且不阻碍其他凭证导出");
         });
 
         return (failures, output.ToString());

@@ -54,7 +54,7 @@ internal static class NoInvoiceChecks
             Expect(vm.NoInvoiceAmount == 0, "未纳入污染无票合计");
         });
 
-        Check("确认联动勾选：本月确认后计入合计与导出，取消确认归零，手动取消勾选同步取消确认", () =>
+        Check("确认联动勾选：本月确认后计入合计与导出，取消确认归零，手动取消勾选保留确认", () =>
         {
             var vm = create(); vm.LoadScenario("空列表"); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             var r = Row(88.50m); vm.NoInvoicePayments.Add(r);   // 默认任务月未启用（0）→ 视为本月匹配
@@ -91,18 +91,25 @@ internal static class NoInvoiceChecks
             vm.NoInvoicePayments.Add(Row(999m, confirmed: false));
             Expect(BusinessRules.MoneyEquals(vm.TotalPayableAmount, 100m), "未纳入无票污染了应发金额");
             // 底部「已选/可报销/未选择」为全局汇总口径，必须含无票；原仅计发票，纯无票场景三项全 0（回归点）
-            Expect(vm.SummaryText.Contains("已选 2 张") && vm.SummaryText.Contains("可报销 2 张") && vm.SummaryText.Contains("未选择 1 张"),
+            Expect(vm.SummaryText.Contains("已选 2 项") && vm.SummaryText.Contains("可报销 2 项") && vm.SummaryText.Contains("未选择 1 项"),
                 $"底部统计漏算无票：{vm.SummaryText}");
         });
 
-        Check("金额拒绝负数并归零，改回正数即时生效", () =>
+        Check("金额不允许超过两位小数，非法编辑撤销确认，纯无票保护未导出修改", () =>
         {
-            var vm = create(); vm.ActivePurpose = InvoicePurposes.NoInvoice;
-            var r = Row(30, true); vm.NoInvoicePayments.Add(r);
-            r.Amount = -50;
-            Expect(r.Amount == 0 && vm.NoInvoiceAmount == 0, "负数金额未被拦截为 0");
-            r.Amount = 20;
-            Expect(BusinessRules.MoneyEquals(vm.NoInvoiceAmount, 20m), "改回正数未生效");
+            var vm=create(); vm.LoadScenario("空列表"); vm.ActivePurpose=InvoicePurposes.NoInvoice;
+            var r=Row(30,true); vm.NoInvoicePayments.Add(r);
+            Expect(!vm.IsEmpty && vm.HasUnexportedContent,"未保护纯无票进度");
+            foreach(string input in new[]{"-50","0","1.005","1.000","1,2","1e2","abc",""})
+            {
+                r.AmountInput=input; r.Confirmed=true;
+                Expect(!r.IsIncluded && !r.Confirmed && !r.IsReadyToConfirm && vm.NoInvoiceAmount==0 && !vm.CanExport,"非法金额仍可确认 "+input);
+                r.AmountInput="20.01"; r.Confirmed=true;
+            }
+            r.Category=null;
+            Expect(!r.IsIncluded && !r.Confirmed && vm.BuildNoInvoicePayments().Count==0,"类别清空仍纳入");
+            r.Category="住宿费"; r.Confirmed=true; vm.ExportDemo(); r.Note="补充说明";
+            Expect(vm.HasUnexportedContent,"改备注后仍为已导出");
         });
 
         Check("删除行不误删他行，删空自动收敛选中/预览/导出", () =>
@@ -124,7 +131,16 @@ internal static class NoInvoiceChecks
             var vm = create(); vm.ActivePurpose = InvoicePurposes.NoInvoice;
             vm.NoInvoicePayments.Add(Row(1)); vm.NoInvoicePayments.Add(Row(2)); vm.NoInvoicePayments.Add(Row(3, false));
             vm.SelectAllNoInvoiceCommand.Execute(null);
-            Expect(vm.IncludedNoInvoiceCount == 3, "全部纳入未全选");
+            Expect(vm.IncludedNoInvoiceCount == 0,"全选不能代替人工核对");
+            vm.NoInvoicePayments[0].Category="住宿费";
+            vm.NoInvoiceCategory="交通票据";
+            vm.ConfirmNoInvoiceCommand.Execute(vm.NoInvoicePayments[1]);
+            Expect(vm.IncludedNoInvoiceCount==1 && vm.PendingNoInvoiceCount==2 && !vm.CanExport,"逐笔确认或待确认数量有误");
+            vm.ConfirmNoInvoiceCommand.Execute(vm.NoInvoicePayments[2]);
+            Expect(vm.IncludedNoInvoiceCount==2 && vm.PendingNoInvoiceCount==1 && !vm.CanExport,"隐藏的待确认行仍应阻止导出");
+            vm.NoInvoiceCategory="全部";
+            vm.ConfirmNoInvoiceCommand.Execute(vm.NoInvoicePayments[0]);
+            Expect(vm.IncludedNoInvoiceCount==3 && vm.CanExport,"逐笔核对后未恢复导出");
             vm.ClearNoInvoiceCommand.Execute(null);
             Expect(vm.IncludedNoInvoiceCount == 0, "全部取消纳入未清空");
         });
@@ -368,13 +384,19 @@ internal static class NoInvoiceChecks
             match.Confirmed = false;   // 先取消 match 的确认（联动取消勾选）
             Expect(!match.IsIncluded, "取消确认应联动取消勾选");
             vm.SelectAllNoInvoiceCommand.Execute(null);
-            Expect(!cross.IsIncluded && match.IsIncluded && match.Confirmed, "全选应确认并勾选本月行，跳过跨月行");
+            Expect(!match.Confirmed && !match.IsIncluded,"全选擅自确认");
+            vm.ConfirmNoInvoiceCommand.Execute(match);
+            Expect(!cross.IsIncluded && match.IsIncluded && match.Confirmed && vm.CanExport, "跨月行不应拦截其他合格记录");
 
-            // 把跨月行日期改成本月 → 已确认 → 自动变「可报销」并联动勾选（无需手动再勾）
             cross.Date = new DateTime(2026, 12, 15);
-            Expect(cross.IsMonthMatch && cross.IsEligible && cross.StatusText == "可报销" && cross.IsIncluded,
-                "跨月行改成本月且已确认 → 应变「可报销」并联动勾选");
+            Expect(cross.IsMonthMatch && !cross.IsIncluded && !cross.Confirmed && !vm.CanExport,
+                "改到本月后必须重新确认");
+            vm.ConfirmNoInvoiceCommand.Execute(cross);
             Expect(vm.IncludedNoInvoiceCount == 2, "改本月后两行均应计入合计");
+            cross.IsIncluded = false;
+            cross.Date = cross.Date.AddDays(1);
+            Expect(!cross.IsIncluded && !cross.Confirmed && vm.PendingNoInvoiceCount == 1,
+                "修改日期恢复了用户主动取消的勾选");
 
             // 改任务月份导致本月行变跨月 → 自动取消纳入，状态变「月份不符」，确认态保留不受影响
             match.TaskMonth = 11;

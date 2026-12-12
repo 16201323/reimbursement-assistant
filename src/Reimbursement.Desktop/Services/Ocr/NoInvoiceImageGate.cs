@@ -8,7 +8,7 @@ namespace Reimbursement.Desktop.Services.Ocr;
 /// <summary>
 /// 无票导入的图片闸门：对每张图 OCR 一次，判断是否为有效付款账单，并提取日期/金额/类别。
 /// 进程内单例；所有 await 加 ConfigureAwait(false)，避免在 UI 线程同步等待时死锁。
-/// 引擎不可用或单张出错时降级：不放行改为「无法识别」拒绝（仍列入可见名单），绝不崩。
+/// 引擎不可用或单张文字识别失败时允许人工核对，只有明确命中排除条件才拦截。
 /// </summary>
 internal sealed class NoInvoiceImageGate
 {

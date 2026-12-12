@@ -14,7 +14,7 @@ namespace Reimbursement.Desktop.Checks;
 //   阶段二 追加模式  ：读回报销单① → 导入剩余发票(6) + 剩余截图(3) → 导出「全部」→ 报销单②
 //   最终  回读勾稽  ：读回报销单②，验证 13 张发票 + 两批无票完整恢复
 //
-// 金额预期（已按真实票面验算）：首批 ¥1548.03 / 追加 ¥4219.69 / 全部 ¥5767.72
+// 原 13 张夹具金额预期：首批 ¥1548.03 / 追加 ¥4219.69 / 全部 ¥5767.72
 // 无票截图 OCR 金额在运行时记录，不硬编码（以实际识别结果为准）。
 internal static class E2eRealDataChecks
 {
@@ -51,9 +51,11 @@ internal static class E2eRealDataChecks
         var batch1 = allPdfs.Where(IsBatch1).ToArray();
         var batch2 = allPdfs.Where(p => !IsBatch1(p)).ToArray();
         const decimal expect1 = 1548.03m;   // 首批 7 张票面合计
-        const decimal expect2 = 4219.69m;   // 追加 6 张票面合计
-        const decimal expectAll = 5767.72m; // 全部 13 张合计
-        Check(batch1.Length == 7 && batch2.Length == 6, $"发票分批正确：首批 {batch1.Length} 张 / 追加 {batch2.Length} 张");
+        bool expanded=allPdfs.Count==15 && allPdfs.Any(x=>Path.GetFileName(x).Contains("妥妥"));
+        int expectedCount=expanded?15:13;
+        decimal expect2=4219.69m+(expanded?499m+27.15m:0m);
+        decimal expectAll=expect1+expect2;
+        Check(batch1.Length == 7 && batch2.Length == expectedCount-7, $"发票分批正确：首批 {batch1.Length} 张 / 追加 {batch2.Length} 张");
         log.AppendLine($"首批发票：{string.Join("、", batch1.Select(Path.GetFileName))}");
         log.AppendLine($"追加发票：{string.Join("、", batch2.Select(Path.GetFileName))}");
 
@@ -118,11 +120,11 @@ internal static class E2eRealDataChecks
             log.AppendLine("  [N>0 基线] 已将首批截图稳定为 12 月可纳入，覆盖 file1 含无票的往返场景");
             int niEligible1 = vm1.NoInvoicePayments.Count(r => r.IsEligible);
             log.AppendLine($"  首批截图导入 {vm1.NoInvoicePayments.Count} 张，可纳入 {niEligible1} 张（OCR 识别结果）");
-            vm1.SelectAllNoInvoiceCommand.Execute(null); // 员工「全部选择」
+            foreach (var row in vm1.NoInvoicePayments.Where(row => row.NeedsConfirmation)) vm1.ConfirmNoInvoiceCommand.Execute(row);
             ni1Amount = vm1.IncludedNoInvoiceAmount;
             ni1Count = vm1.IncludedNoInvoiceCount;
             log.AppendLine($"  首批无票已选 {ni1Count} 笔 · ¥{ni1Amount:N2}");
-            Check(ni1Count >= 0, "首批无票截图处理完成（金额以实际 OCR 识别为准）");
+            Check(ni1Count == 3, "首批无票截图处理完成（金额以实际 OCR 识别为准）");
             foreach (var r in vm1.NoInvoicePayments)
                 log.AppendLine($"    - {Path.GetFileName(r.Origin ?? r.StoredPath)}  金额={r.Amount:N2}  日期={(r.Date == DateTime.MinValue ? "(空)" : r.Date.ToString("yyyy-MM-dd"))}  类别={r.Category}  已选={r.IsIncluded}  可纳入={r.IsEligible}");
 
@@ -168,7 +170,7 @@ internal static class E2eRealDataChecks
             // 导入第二批 6 张发票
             await vm2.ImportAsync(batch2);
             int okCount = vm2.Invoices.Count(r => r.Status == "可报销");
-            Check(okCount == 13, $"两批合计可报销 13 张（实际 {okCount}）");
+            Check(okCount == expectedCount, $"两批合计可报销 {expectedCount} 张（实际 {okCount}）");
             Check(Eq(vm2.TotalAmount, expectAll), $"全部发票合计 ¥{vm2.TotalAmount:N2}（期望 ¥{expectAll:N2}）");
 
             // 误操作：追加时再导入历史已有的发票 → 应判重复不重复计
@@ -184,7 +186,7 @@ internal static class E2eRealDataChecks
             await vm2.ImportAsync(img2);
             int niAdded2 = vm2.NoInvoicePayments.Count - niBefore2;
             log.AppendLine($"  追加截图：新增 {niAdded2} 张");
-            vm2.SelectAllNoInvoiceCommand.Execute(null);
+            foreach (var row in vm2.NoInvoicePayments.Where(row => row.NeedsConfirmation)) vm2.ConfirmNoInvoiceCommand.Execute(row);
             ni2New = vm2.IncludedNoInvoiceAmount - ni1Amount; // 第二批新增的已选金额（历史无票仍全选）
             log.AppendLine($"  追加无票新增已选 ¥{ni2New:N2}，当前无票合计 ¥{vm2.IncludedNoInvoiceAmount:N2}");
             foreach (var r in vm2.NoInvoicePayments.Skip(ni1Count))
@@ -218,7 +220,7 @@ internal static class E2eRealDataChecks
             await vm3.ReadHistoryAsync(file2);
             Check(vm3.IsAppend, "报销单②可正常回读（追加模式）");
             int ok3 = vm3.Invoices.Count(r => r.Status == "可报销");
-            Check(ok3 == 13, $"回读报销单②可报销发票 13 张（实际 {ok3}）");
+            Check(ok3 == expectedCount, $"回读报销单②可报销发票 {expectedCount} 张（实际 {ok3}）");
             Check(Eq(vm3.TotalAmount, expectAll), $"回读报销单②发票合计 ¥{vm3.TotalAmount:N2}（期望 ¥{expectAll:N2}）");
             Check(Eq(vm3.IncludedNoInvoiceAmount, ni1Amount + ni2New), $"回读报销单②无票合计 ¥{vm3.IncludedNoInvoiceAmount:N2}（期望 ¥{ni1Amount + ni2New:N2}）");
             // 验证无票图片原件恢复：短名 OLE + 按顺序匹配 应能把嵌入图片还原到记录 Path（而非仅金额来自 JSON）
@@ -280,8 +282,7 @@ internal static class E2eRealDataChecks
         try
         {
             vmA.Year = 2026; vmA.Month = 12;
-            // 导入首批发票，使 fileA 的已开票页正常填充——历史回读要求已开票页有可读取的 PDF 原件，
-            // 纯无票文件会被回读端拒绝，无法走到无票 meta 恢复链路。
+            // 同时覆盖发票与无票图片。
             await vmA.ImportAsync(batch1);
             vmA.ActivePurpose = InvoicePurposes.NoInvoice;
             // 金丝雀：2 张真实截图，必须带图，用于验证图片在缩减后仍能恢复
@@ -291,27 +292,19 @@ internal static class E2eRealDataChecks
                 r.Date = new DateTime(2026, 12, 1);
                 if (string.IsNullOrEmpty(r.Category)) r.Category = "其他费用";
             }
-            // 填充记录：每条带超长备注（~1.2KB），把 meta JSON 撑过 30000 字符触发多块拆分；
-            // StoredPath 留空 → 导出时不嵌 OLE（仅进入 meta JSON），加速且不影响 meta 体积验证。
-            string longNote = new string('注', 1200);
-            for (int i = 0; i < 32; i++)
+            // 每笔必须有独立原图，使用另一批三张图片，并以长备注触发元数据分块。
+            string longNote = new string('注', 6000);
+            for (int i = 0; i < img1.Length; i++)
             {
-                var pad = new NoInvoiceRow
+                vmA.NoInvoicePayments.Add(new NoInvoiceRow
                 {
-                    Sha256 = Guid.NewGuid().ToString("N"),
-                    StoredPath = "",
-                    Origin = "pad",
-                    Date = new DateTime(2026, 12, (i % 28) + 1),
-                    Category = "其他费用",
-                    Amount = 1m,
-                    Note = longNote,
-                    Confirmed = true
-                };
-                pad.TaskYear = 2026; pad.TaskMonth = 12;
-                vmA.NoInvoicePayments.Add(pad);
+                    Sha256 = Invoices.Hash(File.ReadAllBytes(img1[i])), StoredPath=img1[i], Origin="pad",
+                    Date=new DateTime(2026,12,10+i), Category="其他费用", Amount=1m, Note=longNote,
+                    TaskYear=2026,TaskMonth=12,Confirmed=true
+                });
             }
-            vmA.SelectAllNoInvoiceCommand.Execute(null);
-            int canaryCount = vmA.NoInvoicePayments.Count(r => !string.IsNullOrEmpty(r.StoredPath) && r.IsIncluded);
+            foreach (var row in vmA.NoInvoicePayments.Where(row => row.NeedsConfirmation)) vmA.ConfirmNoInvoiceCommand.Execute(row);
+            int canaryCount = vmA.NoInvoicePayments.Count(r => r.Origin!="pad" && r.IsIncluded);
             log.AppendLine($"  报销单A：金丝雀带图 {canaryCount} 笔 + 填充 {vmA.NoInvoicePayments.Count - canaryCount} 笔");
             var fileA = Path.Combine(output, "回归_多块meta_原始.xlsx");
             await vmA.ExportAsync(fileA);
@@ -323,6 +316,7 @@ internal static class E2eRealDataChecks
             {
                 await vmB.ReadHistoryAsync(fileA);
                 int recB = vmB.NoInvoicePayments.Count;
+                Check(canaryCount==2 && recB==canaryCount+img1.Length,"分块明细全部恢复");
                 foreach (var r in vmB.NoInvoicePayments.Where(x => x.Origin == "pad").ToList())
                     vmB.RemoveNoInvoice(r);
                 int remainB = vmB.NoInvoicePayments.Count(r => r.IsIncluded);
@@ -385,7 +379,7 @@ internal static class E2eRealDataChecks
                 r.Date = new DateTime(2026, 12, 5);
                 if (string.IsNullOrEmpty(r.Category)) r.Category = "其他费用";
             }
-            vmP.SelectAllNoInvoiceCommand.Execute(null);
+            foreach (var row in vmP.NoInvoicePayments.Where(row => row.NeedsConfirmation)) vmP.ConfirmNoInvoiceCommand.Execute(row);
             // 记录导出时写入 meta 的原始图片路径（旧任务目录下）——读回后若仍是这些路径，说明没重提取
             var originalPaths = new HashSet<string>(
                 vmP.NoInvoicePayments.Where(r => r.IsIncluded).Select(r => r.StoredPath ?? ""),
