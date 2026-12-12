@@ -6,7 +6,7 @@ Windows 本地报销整理工具，采用 C# / .NET 10 / WPF / WPF UI。导入�
 
 ## 下载与运行
 
-从本仓库 Releases 下载 0.3.2 Windows x64 正式版，EXE 名称为 `诚纬报销单批量代填助手-0.3.2-win-x64.exe`。无需另装 .NET；导出需要 Excel 或 WPS 桌面版，首次运行会释放本地依赖缓存。本次变更见 [0.3.2 发布说明](docs/release-notes-0.3.2.md)。
+从本仓库 Releases 下载 [0.3.2 Windows x64 正式版](https://github.com/16201323/reimbursement-assistant/releases/download/v0.3.2/-0.3.2-win-x64.exe)。本地打包文件名为 `诚纬报销单批量代填助手-0.3.2-win-x64.exe`；GitHub 页面显示中文资产标签，但下载时会把文件名规范化为 `-0.3.2-win-x64.exe`，下载后可按需改回中文名。无需另装 .NET；导出需要 Excel 或 WPS 桌面版，首次运行会释放本地依赖缓存。本次变更见 [0.3.2 发布说明](docs/release-notes-0.3.2.md)。
 
 ![主界面演示](docs/images/main-window-demo.png)
 

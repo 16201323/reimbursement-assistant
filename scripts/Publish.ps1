@@ -17,15 +17,18 @@ $exe=Get-Item -LiteralPath (Join-Path $OutputDirectory 'Chengwei.Reimbursement.D
 $release=Join-Path $root ('artifacts/release/'+$channelId)
 New-Item -ItemType Directory -Path $release -Force | Out-Null
 $version=([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version | Where-Object {$_} | Select-Object -First 1
-$asset=Join-Path $release ('诚纬报销单批量代填助手-'+$version+'-win-x64.exe')
+$assetName='诚纬报销单批量代填助手-'+$version+'-win-x64.exe'
+$asset=Join-Path $release $assetName
+$githubAssetName='-'+$version+'-win-x64.exe'
 Copy-Item -LiteralPath $exe.FullName -Destination $asset -Force
 $hash=(Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash
-($hash+'  '+[IO.Path]::GetFileName($asset)) | Set-Content -LiteralPath (Join-Path $release 'SHA256SUMS.txt') -Encoding ascii
+$sumPath=Join-Path $release 'SHA256SUMS.txt'
+[IO.File]::WriteAllText($sumPath,($hash+'  '+$githubAssetName),[Text.UTF8Encoding]::new($false))
 if($canSign){
 $configuration=Get-Content -LiteralPath (Join-Path $root 'src/Reimbursement.Core/Config/settings.default.json') -Raw | ConvertFrom-Json
 $notesPath=Join-Path $root ('docs/release-notes-'+$version+'.md')
 $releaseNotes=if(Test-Path -LiteralPath $notesPath){(Get-Content -LiteralPath $notesPath -Raw) -replace '(?m)^#{1,6}\s*',''}else{'报销单代填工具 '+$version}
-$manifest=[ordered]@{Version=$version;Url=('https://github.com/'+$configuration.UpdateRepository+'/releases/download/v'+$version+'/'+[IO.Path]::GetFileName($asset));Sha256=$hash;Signature='';Notes=$releaseNotes;Architecture='x64';Channel=$channelId;SchemaVersion=2}
+$manifest=[ordered]@{Version=$version;Url=('https://github.com/'+$configuration.UpdateRepository+'/releases/download/v'+$version+'/'+$githubAssetName);Sha256=$hash;Signature='';Notes=$releaseNotes;Architecture='x64';Channel=$channelId;SchemaVersion=2}
 $rsa=[Security.Cryptography.RSA]::Create()
 try {
   $rsa.ImportFromPem([IO.File]::ReadAllText($keyPath))
@@ -34,7 +37,8 @@ try {
   $payload=[Text.Encoding]::UTF8.GetBytes(($version,$manifest.Url,$hash.ToUpperInvariant(),'x64',$channelId,'2' -join "`n"))
   $manifest.Signature=[Convert]::ToBase64String($rsa.SignData($payload,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1))
 } finally {$rsa.Dispose()}
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $release 'update-manifest.json') -Encoding utf8
+$manifestPath=Join-Path $release 'update-manifest.json'
+[IO.File]::WriteAllText($manifestPath,($manifest | ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
 }else{
   $stale=Join-Path $release 'update-manifest.json';if(Test-Path -LiteralPath $stale){Remove-Item -LiteralPath $stale}
   Write-Host 'Unsigned development preview built; it cannot be offered as an online update.'

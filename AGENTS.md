@@ -8,4 +8,4 @@ Preserve source PDFs and historical workbooks. Keep expensive work isolated from
 
 ## Release executable naming
 
-Name every distributable Windows x64 EXE (Preview and Stable) `诚纬报销单批量代填助手-<version>-win-x64.exe`, for example `诚纬报销单批量代填助手-0.3.2-win-x64.exe`. Keep the `Publish.ps1` and `Publish-GitHubRelease.ps1` asset paths, SHA256SUMS entry, and signed update-manifest URL in sync. The internal .NET assembly name may remain unchanged.
+Name every locally distributable Windows x64 EXE (Preview and Stable) `诚纬报销单批量代填助手-<version>-win-x64.exe`, for example `诚纬报销单批量代填助手-0.3.2-win-x64.exe`. GitHub Releases automatically rewrites non-ASCII asset filenames. The release script must set the GitHub asset display label to the requested Chinese name, and update SHA256SUMS plus the signed update-manifest URL to use the actual GitHub asset name and URL. The internal .NET assembly name may remain unchanged.
