@@ -14,7 +14,8 @@ public partial class PrintDialogWindow : Wpf.Ui.Controls.FluentWindow
     private readonly bool _hasShots;
 
     // hasShots：当前待打印内容是否含无票截图——控制「仅截图」范围与排版控件是否可用。
-    public PrintDialogWindow(string summary, string? hint = null, bool hasShots = false)
+    // presetRange：批量打印按钮直选范围时传入，预设并锁定范围下拉（用户不可改）。
+    public PrintDialogWindow(string summary, string? hint = null, bool hasShots = false, PrintRange? presetRange = null)
     {
         InitializeComponent();
         _hasShots = hasShots;
@@ -34,11 +35,18 @@ public partial class PrintDialogWindow : Wpf.Ui.Controls.FluentWindow
         LayoutBox.Items.Add("两张一页");
         LayoutBox.Items.Add("四张一页");
         LayoutBox.SelectedIndex = 0;
-        // 无截图时：移除「仅无票截图」范围项，并禁用排版控件（选了也无内容可打）
-        if (!hasShots)
+        // 无截图且未预设「仅截图」时：移除「仅无票截图」范围项，并禁用排版控件（选了也无内容可打）
+        if (!hasShots && presetRange != PrintRange.ShotsOnly)
         {
             RangeBox.Items.RemoveAt(2);
             LayoutBox.IsEnabled = false;
+        }
+        // 预设并锁定范围：批量打印按钮直选范围时，范围固定不可改
+        if (presetRange.HasValue)
+        {
+            RangeBox.SelectedIndex = presetRange.Value switch { PrintRange.All => 0, PrintRange.InvoicesOnly => 1, _ => 2 };
+            RangeBox.IsEnabled = false;
+            if (presetRange.Value != PrintRange.ShotsOnly) LayoutBox.IsEnabled = false;   // 不打截图时排版无意义
         }
 
         var printers = PrintService.GetPrinters();

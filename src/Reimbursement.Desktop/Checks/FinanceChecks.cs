@@ -76,11 +76,13 @@ internal static class FinanceChecks
         // 4.5) 截图（仅 --capture）：往财务窗口灌合成数据，走真实 LoadDetail 填充明细表后截图
         if (((FinanceViewModel)finance.DataContext).DialogOwner != finance) throw new InvalidOperationException("财务对话框必须属于当前财务窗口");
 
-        // 4.1) Task 4：左侧列表「截图数 / 总应付」列头 + 金额/截图文本绑定（合成数据，不依赖 worker）
+        // 4.1) UI 优化：左侧列表移除「PDF数/截图数」列（移至行展开区顶部），原「状态」列改为「形态」；保留「总应付」
         var rGrid = (DataGrid)finance.FindName("ReimbursementGrid");
         if (rGrid == null) throw new InvalidOperationException("左侧报销单列表应命名为 ReimbursementGrid");
         var headers = rGrid.Columns.Select(c => (c.Header as string) ?? "").ToList();
-        if (!headers.Contains("截图数")) throw new InvalidOperationException("左侧列表缺少「截图数」列");
+        if (headers.Contains("PDF数")) throw new InvalidOperationException("「PDF数」列应已移至行展开区，列表中不应再存在");
+        if (headers.Contains("截图数")) throw new InvalidOperationException("「截图数」列应已移至行展开区，列表中不应再存在");
+        if (!headers.Contains("形态")) throw new InvalidOperationException("左侧列表缺少「形态」列（原状态列改造为形态合并标签）");
         if (!headers.Contains("总应付")) throw new InvalidOperationException("左侧列表缺少「总应付」列");
         // 金额文本用当前文化格式化（ToString("N2") 可能含千分位，如 1,147.00），与绑定属性口径一致
         string N(decimal v) => v.ToString("N2");
@@ -188,6 +190,26 @@ internal static class FinanceChecks
         var t7shotRow = new FinanceShotRow { Index = 3, Date = "2026-07-15", ImagePath = @"C:\tmp\s1.png" };
         var t7name = FinanceViewModel.ShotSuggestedName(t7shotRow, "差旅.xlsx");
         if (t7name != "差旅_截图3_2026-07-15.png") throw new InvalidOperationException($"ShotSuggestedName 错误：{t7name}");
+
+        // 4.5) UI 优化：行形态合并标签 FormLabel（纯函数，源自 Source 形态标志 + ExtractedPdfs 中的替票）
+        var u1a = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true, HasNoInvoice: false) };
+        if (u1a.FormLabel != "有票") throw new InvalidOperationException($"纯有票 FormLabel 错误：{u1a.FormLabel}");
+        var u1b = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: false, HasNoInvoice: true) };
+        if (u1b.FormLabel != "无票") throw new InvalidOperationException($"纯无票 FormLabel 错误：{u1b.FormLabel}");
+        var u1c = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true, HasNoInvoice: true) };
+        if (u1c.FormLabel != "有票+无票") throw new InvalidOperationException($"有票+无票 FormLabel 错误：{u1c.FormLabel}");
+        // 替票来自 ExtractedPdfs 的 Kind=Substitute（提取后才有）
+        var u1d = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true), ExtractedPdfs = [new DiscoveredFile("p", "o", [], "", Kind: FinanceFileKinds.Substitute)] };
+        if (u1d.FormLabel != "有票+替票") throw new InvalidOperationException($"有票+替票 FormLabel 错误：{u1d.FormLabel}");
+        var u1e = new FinanceReimbursementRow { Source = new DiscoveredFile("x", "orig", [], "", HasInvoiced: true, HasNoInvoice: true), ExtractedPdfs = [new DiscoveredFile("p", "o", [], "", Kind: FinanceFileKinds.Substitute)] };
+        if (u1e.FormLabel != "有票+无票+替票") throw new InvalidOperationException($"全形态 FormLabel 错误：{u1e.FormLabel}");
+        var u1f = new FinanceReimbursementRow();
+        if (u1f.FormLabel != "—") throw new InvalidOperationException($"空形态 FormLabel 错误：{u1f.FormLabel}");
+        // 导出子目录纯函数：目标目录/报销单名(去扩展+清洗非法字符)/类型文件夹(发票/截图)
+        if (FinanceViewModel.BuildExportSubfolder(@"C:\out", "差旅.xlsx", "发票") != @"C:\out\差旅\发票")
+            throw new InvalidOperationException("导出子目录拼接错误（发票）");
+        if (FinanceViewModel.BuildExportSubfolder(@"C:\out", "a*b?.xlsx", "截图") != @"C:\out\a_b_\截图")
+            throw new InvalidOperationException("导出子目录非法字符清洗错误（截图）");
 
         if (capture)
         {

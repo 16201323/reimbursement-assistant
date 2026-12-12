@@ -62,7 +62,7 @@ internal static class FinanceWorkflowChecks
             Check(vm.SelectionSummary.Contains("已选 2 份"), "勾选统计实时更新");
             List<FinanceReimbursementRow>? printRows = null;
             var printVm = new FinanceViewModel(window);
-            printVm.PrintDialogRequested += rows => printRows = rows;
+            printVm.PrintDialogRequested += (rows, _) => printRows = rows;
             await printVm.PrintRowAsync(vm.Reimbursements[0]);
             await printVm.ShutdownAsync();
             Check(printRows?.Count == 1 && printRows[0] == vm.Reimbursements[0], "单行打印先进入打印设置且只含本行");

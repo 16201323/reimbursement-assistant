@@ -1,4 +1,9 @@
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using Reimbursement.Desktop.Services;
 using Reimbursement.Desktop.ViewModels;
 
 namespace Reimbursement.Desktop.Views;
@@ -51,7 +56,7 @@ public partial class FinanceWindow : Wpf.Ui.Controls.FluentWindow
         preview.Show();
     }
 
-    private async void OnPrintDialogRequested(List<FinanceReimbursementRow> rows)
+    private async void OnPrintDialogRequested(List<FinanceReimbursementRow> rows, PrintRange range)
     {
         // Task 6：按 Kind 区分发票 PDF 与无票截图，分别传给混合打印管线；截图存在时对话框开放范围/排版选项
         var all = rows.SelectMany(r => r.ExtractedPdfs ?? []).ToList();
@@ -61,11 +66,64 @@ public partial class FinanceWindow : Wpf.Ui.Controls.FluentWindow
             string.Join("\n", rows.Select(r => $"{r.FileName}：发票 {r.PdfCount} 张 / 截图 {r.ShotCount} 张"));
         try
         {
-            var dialog = new PrintDialogWindow(summary, hasShots: shots.Count > 0) { Owner = this };
+            var dialog = new PrintDialogWindow(summary, hasShots: shots.Count > 0, presetRange: range) { Owner = this };
             if (dialog.ShowDialog() == true)
                 await _vm.RunPrintAsync(pdfs, shots, dialog.SelectedPrinter, dialog.Options);
         }
         catch (Exception ex) { AppDialog.Show(this, Services.UserMessage.From(ex)); }
+    }
+
+    // UI 优化：行展开可切换——点击行展开，再点同一行收起；点新行展开它并收起其他
+    private FinanceReimbursementRow? _selectedBeforeClick;
+
+    private void ReimbursementGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // 记录按下前的选中行，Up 时对比以判断本次点击是否改变了选中
+        _selectedBeforeClick = ReimbursementGrid.SelectedItem as FinanceReimbursementRow;
+    }
+
+    private void ReimbursementGrid_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        var row = FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        if (row?.Item is not FinanceReimbursementRow data) return;
+        if (IsInInteractiveControl(e.OriginalSource as DependencyObject)) return;   // 点复选框/按钮不触发展开切换
+        if (data == _selectedBeforeClick)
+            data.IsDetailsExpanded = !data.IsDetailsExpanded;   // 再次点击已选中行 → 切换展开/收起
+        else
+            ExpandOnly(data);                                   // 点新行 → 展开它并收起其他
+    }
+
+    private void ReimbursementGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // 键盘导航等非鼠标选中变化时，展开当前选中行
+        if (ReimbursementGrid.SelectedItem is FinanceReimbursementRow data) ExpandOnly(data);
+    }
+
+    private void ExpandOnly(FinanceReimbursementRow data)
+    {
+        foreach (var r in _vm.Reimbursements) r.IsDetailsExpanded = r == data;
+    }
+
+    // 判断点击源是否位于交互控件内（复选框/按钮/下拉/文本框），避免误触发行展开切换
+    private static bool IsInInteractiveControl(DependencyObject? d)
+    {
+        while (d != null)
+        {
+            if (d is CheckBox || d is ButtonBase || d is ComboBox || d is TextBox) return true;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return false;
+    }
+
+    // 沿可视树向上查找指定类型的祖先
+    private static T? FindVisualParent<T>(DependencyObject? d) where T : DependencyObject
+    {
+        while (d != null)
+        {
+            if (d is T t) return t;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return null;
     }
 
     private void Back_Click(object sender, RoutedEventArgs e) { FinanceAccessWindow.Open(); Close(); }
